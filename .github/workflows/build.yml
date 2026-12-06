@@ -40,7 +40,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          projectPath: apps/desktop/src-tauri
+          projectPath: apps/desktop
           args: --bundles nsis
 
       - name: Upload Windows build artifact
