@@ -1,6 +1,6 @@
-# Isla Open Live Activity Protocol (Draft v0.1)
+# iSla Open Live Activity Protocol (Draft v0.1)
 
-External applications communicate with Isla over local-only IPC:
+External applications communicate with iSla over local-only IPC:
 - **Windows Named Pipe:** `\\.\pipe\isla-live-activity`
 - **Localhost HTTP/WS (optional):** `http://127.0.0.1:47821` (strictly loopback-only)
 

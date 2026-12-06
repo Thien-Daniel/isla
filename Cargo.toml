@@ -14,9 +14,9 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-authors = ["Isla Contributors"]
+authors = ["iSla Contributors"]
 repository = "https://github.com/your-username/isla"
-description = "Ultra-lightweight, open-source Dynamic Notch & Apple-inspired mini-apps suite built with Rust."
+description = "iSla — Ultra-lightweight, open-source Dynamic Notch & Apple-inspired mini-apps suite built with Rust."
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

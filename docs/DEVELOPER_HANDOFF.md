@@ -1,6 +1,6 @@
-# Isla Developer Handoff & Integration Guide
+# iSla Developer Handoff & Integration Guide
 
-Isla được thiết kế theo kiến trúc **modular (tách lõi hoàn toàn khỏi UI)** để bất kỳ lập trình viên nào cũng có thể đưa Isla — hoặc từng phần của Isla — vào dự án của họ chỉ trong vài phút.
+iSla được thiết kế theo kiến trúc **modular (tách lõi hoàn toàn khỏi UI)** để bất kỳ lập trình viên nào cũng có thể đưa iSla — hoặc từng phần của iSla — vào dự án của họ chỉ trong vài phút.
 
 Có **3 cách tích hợp** tùy nhu cầu dự án của bạn:
 

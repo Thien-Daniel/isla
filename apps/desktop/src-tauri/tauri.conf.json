@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Isla",
+  "productName": "iSla",
   "version": "0.1.0",
   "identifier": "app.isla.desktop",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "notch",
-        "title": "Isla Notch",
+        "title": "iSla Notch",
         "url": "/#notch",
         "width": 520,
         "height": 260,

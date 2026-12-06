@@ -25,7 +25,7 @@ export function NotchShell() {
           background: "var(--isla-notch-bg)",
           "border-radius": "var(--isla-notch-radius)",
         }}
-        aria-label="Isla Dynamic Notch"
+        aria-label="iSla Dynamic Notch"
       />
     </main>
   );

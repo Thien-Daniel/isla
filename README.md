@@ -1,11 +1,11 @@
-# Isla
+# iSla
 
 > Ultra-lightweight, open-source **Dynamic Notch**, **Now Bar**, and **Apple-inspired mini-apps suite** powered by **Rust**.
 
 ## Highlights
 
 - **1:1 Dynamic Notch & Jelly Physics** — Fluid spring & metaball split/merge animations supporting 2–3 concurrent Live Activities (Dynamic Island + Now Bar style).
-- **Open 3rd-Party Live Activity API (`isla-sdk`)** — Any external app (Rust, Python, JS, CLI, VS Code, OBS...) can push live activities into Isla over permission-gated Local IPC (`127.0.0.1` / Named Pipe).
+- **Open 3rd-Party Live Activity API (`isla-sdk`)** — Any external app (Rust, Python, JS, CLI, VS Code, OBS...) can push live activities into iSla over permission-gated Local IPC (`127.0.0.1` / Named Pipe).
 - **Apple-Inspired Mini-Apps (Lazy-Loaded for Minimal RAM):**
   - *Google Synced (OAuth 2.0 PKCE + Native 2FA):* Calendar, Notes (`appDataFolder`), Reminders.
   - *Offline / Keyless Utilities:* Calculator (`rust_decimal`), Weather (Open-Meteo, no API key required), Settings.
@@ -31,9 +31,9 @@ isla/
 └── docs/               # Developer Handoff guide & IPC protocol specs
 ```
 
-## Developer Handoff (Adopt Isla in Your Own Project)
+## Developer Handoff (Adopt iSla in Your Own Project)
 
-Isla is modular by design so external developers can integrate it in 3 ways:
+iSla is modular by design so external developers can integrate it in 3 ways:
 1. **Push Live Activities from any app (5-min setup):** Use our permission-gated Local IPC API with [live-activity.schema.json](schemas/live-activity.schema.json) and copy-paste starters in [`examples/`](examples/) (JS, Python, Rust).
 2. **Embed individual Rust crates:** Depend directly on `isla-core`, `isla-os`, `isla-ipc`, `isla-auth`, or `isla-sdk` in your own Rust/Tauri app.
 3. **Fork & extend:** Swap design tokens or register custom lazy-loaded mini-apps.

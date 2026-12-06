@@ -1,4 +1,4 @@
-# Isla — Design Handoff Guide
+# iSla — Design Handoff Guide
 
 Thư mục này dùng để lưu bản thiết kế (ảnh có ghi chú, SVG/icon, thông số màu & animation) theo từng giai đoạn. Kỹ thuật sẽ implement **đúng 1:1 theo thiết kế**, không tự suy đoán.
 

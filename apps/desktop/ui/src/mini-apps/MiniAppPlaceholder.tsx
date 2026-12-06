@@ -18,7 +18,7 @@ export function MiniAppPlaceholder(props: { appId: string }) {
         "font-family": "system-ui, -apple-system, sans-serif",
       }}
     >
-      <span>Isla Mini-App Slot: {props.appId} (Awaiting Design Spec)</span>
+      <span>iSla Mini-App Slot: {props.appId} (Awaiting Design Spec)</span>
     </section>
   );
 }
