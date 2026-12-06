@@ -1,0 +1,480 @@
+/*
+ * iSla Dynamic Notch Styles — Phase 1 (Media + Bluetooth + Jelly Split 1:1)
+ */
+
+.isla-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 8px;
+}
+
+/* Invisible SVG filter container for liquid jelly metaball physics */
+.isla-goo-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.isla-notch-cluster {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+}
+
+/* ============================================================================
+   Layer 1: Liquid Jelly Silhouette (SVG Gooey Filter applied ONLY to black shape)
+   Text, icons & artwork stay 100% razor-sharp on Layer 2!
+   ============================================================================ */
+.isla-jelly-backdrop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: url(#isla-jelly-goo) drop-shadow(0 12px 28px rgba(0, 0, 0, 0.36));
+}
+
+.isla-pill-shape {
+  background: var(--isla-notch-bg);
+  border-radius: 9999px;
+  width: var(--notch-normal-w);
+  height: var(--notch-normal-h);
+  transition:
+    width 460ms var(--spring-morph),
+    height 460ms var(--spring-morph),
+    border-radius 460ms var(--spring-morph),
+    transform 460ms var(--spring-jelly);
+}
+
+.isla-bubble-shape {
+  background: var(--isla-notch-bg);
+  border-radius: 9999px;
+  width: 0px;
+  height: 30px;
+  margin-left: 0px;
+  opacity: 0;
+  transform: translateX(-16px) scale(0.5);
+  transition:
+    width 500ms var(--spring-jelly),
+    height 500ms var(--spring-jelly),
+    margin-left 500ms var(--spring-jelly),
+    transform 520ms var(--spring-jelly),
+    opacity 220ms var(--ease-fade);
+}
+
+/* State geometry applied to both backdrop & interactive foreground */
+.isla-notch-cluster[data-state="normal"] .isla-pill-shape,
+.isla-notch-cluster[data-state="normal"] .isla-pill-content {
+  width: var(--notch-normal-w);
+  height: var(--notch-normal-h);
+  border-radius: 9999px;
+}
+
+.isla-notch-cluster[data-state="playing"] .isla-pill-shape,
+.isla-notch-cluster[data-state="playing"] .isla-pill-content,
+.isla-notch-cluster[data-state="connect"] .isla-pill-shape,
+.isla-notch-cluster[data-state="connect"] .isla-pill-content {
+  width: var(--notch-compact-w);
+  height: var(--notch-compact-h);
+  border-radius: 9999px;
+}
+
+.isla-notch-cluster[data-state="playdeck"] .isla-pill-shape,
+.isla-notch-cluster[data-state="playdeck"] .isla-pill-content {
+  width: var(--notch-playdeck-w);
+  height: var(--notch-playdeck-h);
+  border-radius: var(--notch-playdeck-r);
+}
+
+.isla-notch-cluster[data-state="connected"] .isla-pill-shape,
+.isla-notch-cluster[data-state="connected"] .isla-pill-content {
+  width: var(--notch-connected-w);
+  height: var(--notch-connected-h);
+  border-radius: var(--notch-connected-r);
+}
+
+.isla-notch-cluster[data-state="during_playback"] .isla-pill-shape,
+.isla-notch-cluster[data-state="during_playback"] .isla-pill-content {
+  width: var(--notch-split-pill-w);
+  height: var(--notch-compact-h);
+  border-radius: 9999px;
+}
+
+.isla-notch-cluster[data-state="during_playback"] .isla-bubble-shape,
+.isla-notch-cluster[data-state="during_playback"] .isla-bubble-content {
+  width: var(--notch-split-bubble);
+  height: var(--notch-split-bubble);
+  margin-left: var(--notch-split-gap);
+  opacity: 1;
+  transform: translateX(0) scale(1);
+}
+
+/* ============================================================================
+   Layer 2: Crisp Interactive Foreground Content (unfiltered)
+   ============================================================================ */
+.isla-foreground {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.isla-pill-content {
+  position: relative;
+  width: var(--notch-normal-w);
+  height: var(--notch-normal-h);
+  border-radius: 9999px;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+  color: var(--isla-text-primary);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  transition:
+    width 460ms var(--spring-morph),
+    height 460ms var(--spring-morph),
+    border-radius 460ms var(--spring-morph);
+}
+
+.isla-bubble-content {
+  position: relative;
+  width: 0px;
+  height: 30px;
+  margin-left: 0px;
+  border-radius: 9999px;
+  opacity: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  cursor: pointer;
+  transform: translateX(-16px) scale(0.5);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  transition:
+    width 500ms var(--spring-jelly),
+    height 500ms var(--spring-jelly),
+    margin-left 500ms var(--spring-jelly),
+    transform 520ms var(--spring-jelly),
+    opacity 220ms var(--ease-fade);
+}
+
+.isla-notch-cluster[data-state="during_playback"] .isla-bubble-content {
+  pointer-events: auto;
+}
+
+.isla-bubble-content:hover {
+  transform: scale(1.06);
+}
+
+/* ============================================================================
+   Compact Row Layout (Playing, Connect, During Playback left pill)
+   ============================================================================ */
+.isla-compact-row {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 7px;
+  animation: islaFadeIn 220ms var(--ease-fade);
+}
+
+.isla-compact-art {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+   Playdeck (Expanded Media Card — 1:1)
+   ============================================================================ */
+.isla-playdeck {
+  width: 100%;
+  height: 100%;
+  padding: 18px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: default;
+  animation: islaFadeIn 260ms var(--ease-fade);
+}
+
+.isla-playdeck-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.isla-playdeck-art {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #1c1c1e;
+}
+
+.isla-playdeck-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.isla-playdeck-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--isla-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.isla-playdeck-artist {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.25;
+  color: var(--isla-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.isla-playdeck-icon-ring {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Progress Scrub Row */
+.isla-playdeck-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.isla-time {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--isla-text-secondary);
+  font-variant-numeric: tabular-nums;
+  min-width: 32px;
+}
+
+.isla-time.is-end {
+  text-align: right;
+}
+
+.isla-scrub-hit {
+  flex: 1;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.isla-scrub-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--isla-track-bg);
+  overflow: hidden;
+  transition: height 160ms ease;
+}
+
+.isla-scrub-hit:hover .isla-scrub-track {
+  height: 6px;
+}
+
+.isla-scrub-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--isla-track-fill);
+  transition: width 120ms linear;
+}
+
+/* Bottom Controls Row */
+.isla-playdeck-controls {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding-top: 2px;
+}
+
+.isla-ctrl-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--isla-text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform 140ms var(--spring-morph), opacity 140ms ease;
+}
+
+.isla-ctrl-btn:hover {
+  opacity: 0.85;
+  transform: scale(1.08);
+}
+
+.isla-ctrl-btn:active {
+  transform: scale(0.9);
+}
+
+.isla-airplay-btn {
+  position: absolute;
+  right: 2px;
+  color: var(--isla-text-primary);
+}
+
+/* ============================================================================
+   Connected Bluetooth Banner (1:1 AirPods / Redmi Buds HUD)
+   ============================================================================ */
+.isla-connected {
+  width: 100%;
+  height: 100%;
+  padding: 0 18px 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  animation: islaFadeIn 240ms var(--ease-fade);
+}
+
+.isla-connected-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.isla-connected-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.isla-connected-sub {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--isla-text-secondary);
+}
+
+.isla-connected-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--isla-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============================================================================
+   Animated Audio Waveform Equalizer (6 bars, pink -> violet gradient)
+   ============================================================================ */
+.isla-waveform {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 18px;
+}
+
+.isla-waveform.is-compact {
+  height: 14px;
+  gap: 1.5px;
+}
+
+.wave-bar {
+  width: 2.2px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--isla-wave-start), var(--isla-wave-mid), var(--isla-wave-end));
+  transition: height 200ms ease;
+}
+
+.isla-waveform.is-compact .wave-bar {
+  width: 2px;
+}
+
+.isla-waveform.is-paused .wave-bar {
+  height: 4px !important;
+  animation: none !important;
+  opacity: 0.55;
+}
+
+.isla-waveform.is-playing .b1 { animation: islaWave 0.78s ease-in-out infinite 0.00s; }
+.isla-waveform.is-playing .b2 { animation: islaWave 0.64s ease-in-out infinite 0.12s; }
+.isla-waveform.is-playing .b3 { animation: islaWave 0.56s ease-in-out infinite 0.24s; }
+.isla-waveform.is-playing .b4 { animation: islaWave 0.70s ease-in-out infinite 0.08s; }
+.isla-waveform.is-playing .b5 { animation: islaWave 0.60s ease-in-out infinite 0.18s; }
+.isla-waveform.is-playing .b6 { animation: islaWave 0.82s ease-in-out infinite 0.30s; }
+
+@keyframes islaWave {
+  0%, 100% { height: 28%; }
+  50% { height: 100%; }
+}
+
+/* ============================================================================
+   Circular Green Battery Gauge (Mini & Large)
+   ============================================================================ */
+.isla-battery-ring {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.isla-battery-arc {
+  transition: stroke-dashoffset 450ms var(--spring-morph);
+}
+
+.isla-battery-label {
+  position: absolute;
+  color: var(--isla-battery-green);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.isla-battery-ring.is-mini .isla-battery-label {
+  font-size: 8.5px;
+}
+
+.isla-battery-ring.is-large .isla-battery-label {
+  font-size: 12px;
+}
+
+@keyframes islaFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>iSla — Phase 1 Interactive 1:1 Preview</title>
+    <style>
+      :root {
+        --isla-notch-bg: #000000;
+        --isla-text-primary: #ffffff;
+        --isla-text-secondary: #8e8e93;
+        --isla-track-bg: #3a3a3c;
+        --isla-track-fill: #e5e5ea;
+        --isla-battery-green: #30d158;
+        --isla-battery-track: rgba(48, 209, 88, 0.24);
+        --isla-wave-start: #f472b6;
+        --isla-wave-mid: #e879f9;
+        --isla-wave-end: #a855f7;
+        --spring-morph: cubic-bezier(0.32, 1.26, 0.46, 1);
+        --spring-jelly: cubic-bezier(0.34, 1.48, 0.52, 1);
+      }
+      * { box-sizing: border-box; user-select: none; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 24px 36px;
+        background: radial-gradient(circle at 50% 0%, #f5f5f7 0%, #e5e7eb 100%);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, sans-serif;
+      }
+      .stage {
+        width: 100%;
+        height: 220px;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        padding-top: 8px;
+      }
+      .goo-defs { position: absolute; width: 0; height: 0; pointer-events: none; }
+      .cluster {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        isolation: isolate;
+      }
+      .jelly-backdrop {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        filter: url(#isla-jelly-goo) drop-shadow(0 14px 30px rgba(0, 0, 0, 0.34));
+      }
+      .pill-shape, .pill-fg {
+        width: 112px;
+        height: 32px;
+        border-radius: 9999px;
+        transition:
+          width 460ms var(--spring-morph),
+          height 460ms var(--spring-morph),
+          border-radius 460ms var(--spring-morph);
+      }
+      .pill-shape { background: #000; }
+      .bubble-shape, .bubble-fg {
+        width: 0px;
+        height: 30px;
+        margin-left: 0px;
+        border-radius: 9999px;
+        opacity: 0;
+        transform: translateX(-16px) scale(0.5);
+        transition:
+          width 500ms var(--spring-jelly),
+          height 500ms var(--spring-jelly),
+          margin-left 500ms var(--spring-jelly),
+          transform 520ms var(--spring-jelly),
+          opacity 220ms ease;
+      }
+      .bubble-shape { background: #000; }
+      .cluster[data-state="playing"] .pill-shape,
+      .cluster[data-state="playing"] .pill-fg,
+      .cluster[data-state="connect"] .pill-shape,
+      .cluster[data-state="connect"] .pill-fg {
+        width: 214px; height: 34px; border-radius: 9999px;
+      }
+      .cluster[data-state="playdeck"] .pill-shape,
+      .cluster[data-state="playdeck"] .pill-fg {
+        width: 356px; height: 162px; border-radius: 38px;
+      }
+      .cluster[data-state="connected"] .pill-shape,
+      .cluster[data-state="connected"] .pill-fg {
+        width: 356px; height: 80px; border-radius: 40px;
+      }
+      .cluster[data-state="during_playback"] .pill-shape,
+      .cluster[data-state="during_playback"] .pill-fg {
+        width: 172px; height: 34px; border-radius: 9999px;
+      }
+      .cluster[data-state="during_playback"] .bubble-shape,
+      .cluster[data-state="during_playback"] .bubble-fg {
+        width: 34px; height: 34px; margin-left: 9px; opacity: 1; transform: translateX(0) scale(1);
+      }
+      .fg {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+      }
+      .pill-fg {
+        position: relative;
+        overflow: hidden;
+        pointer-events: auto;
+        cursor: pointer;
+        color: #fff;
+      }
+      .bubble-fg {
+        border: none;
+        padding: 0;
+        background: transparent;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        cursor: pointer;
+        pointer-events: none;
+      }
+      .cluster[data-state="during_playback"] .bubble-fg { pointer-events: auto; }
+      .compact-row {
+        width: 100%; height: 100%;
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 0 10px 0 7px;
+      }
+      .art-sm { width: 22px; height: 22px; border-radius: 6px; object-fit: cover; }
+      .playdeck {
+        width: 100%; height: 100%;
+        padding: 18px 20px 14px;
+        display: flex; flex-direction: column; justify-content: space-between;
+      }
+      .pd-top { display: flex; align-items: center; gap: 12px; }
+      .pd-art { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; }
+      .pd-meta { flex: 1; min-width: 0; }
+      .pd-title { font-size: 15px; font-weight: 600; color: #fff; }
+      .pd-artist { font-size: 13px; color: #8e8e93; }
+      .pd-ring {
+        width: 34px; height: 34px; border-radius: 999px;
+        border: 1px solid rgba(255,255,255,0.16);
+        display: flex; align-items: center; justify-content: center;
+      }
+      .pd-prog { display: flex; align-items: center; gap: 10px; }
+      .time { font-size: 11px; color: #8e8e93; font-variant-numeric: tabular-nums; min-width: 30px; }
+      .track { flex: 1; height: 4px; background: #3a3a3c; border-radius: 999px; overflow: hidden; cursor: pointer; }
+      .fill { height: 100%; background: #e5e5ea; border-radius: 999px; }
+      .pd-ctrls { position: relative; display: flex; align-items: center; justify-content: center; gap: 28px; }
+      .btn {
+        background: transparent; border: none; color: #fff; cursor: pointer;
+        display: flex; align-items: center; justify-content: center; padding: 4px;
+        transition: transform 140ms var(--spring-morph);
+      }
+      .btn:active { transform: scale(0.88); }
+      .airplay { position: absolute; right: 2px; }
+      .connected {
+        width: 100%; height: 100%; padding: 0 18px 0 20px;
+        display: flex; align-items: center; justify-content: space-between;
+      }
+      .conn-left { display: flex; align-items: center; gap: 12px; }
+      .conn-sub { font-size: 12px; color: #8e8e93; }
+      .conn-name { font-size: 14.5px; font-weight: 600; color: #fff; }
+      .wave { display: flex; align-items: center; gap: 2px; height: 18px; }
+      .wave.sm { height: 14px; gap: 1.5px; }
+      .bar {
+        width: 2.2px; border-radius: 999px;
+        background: linear-gradient(180deg, #f472b6, #e879f9, #a855f7);
+      }
+      .wave.sm .bar { width: 2px; }
+      .wave.paused .bar { height: 4px !important; animation: none !important; opacity: 0.55; }
+      .b1 { animation: w 0.78s ease-in-out infinite 0.00s; }
+      .b2 { animation: w 0.64s ease-in-out infinite 0.12s; }
+      .b3 { animation: w 0.56s ease-in-out infinite 0.24s; }
+      .b4 { animation: w 0.70s ease-in-out infinite 0.08s; }
+      .b5 { animation: w 0.60s ease-in-out infinite 0.18s; }
+      .b6 { animation: w 0.82s ease-in-out infinite 0.30s; }
+      @keyframes w { 0%, 100% { height: 28%; } 50% { height: 100%; } }
+      .bat { position: relative; display: flex; align-items: center; justify-content: center; }
+      .bat-txt { position: absolute; color: #30d158; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .panel {
+        background: rgba(255, 255, 255, 0.85);
+        backdrop-filter: blur(18px);
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        border-radius: 20px;
+        padding: 16px 20px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        max-width: 680px;
+        width: 100%;
+      }
+      .panel h3 { margin: 0; font-size: 14px; color: #1c1c1e; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .chip {
+        padding: 8px 14px; border-radius: 999px; border: 1px solid #d1d1d6;
+        background: #fff; color: #1c1c1e; font-size: 13px; font-weight: 500; cursor: pointer;
+        transition: all 140ms ease;
+      }
+      .chip.active { background: #000; color: #fff; border-color: #000; }
+      .hint { font-size: 12px; color: #636366; }
+    </style>
+  </head>
+  <body>
+    <svg class="goo-defs" aria-hidden="true">
+      <defs>
+        <filter id="isla-jelly-goo">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="6.5" result="blur" />
+          <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" result="goo" />
+          <feComposite in="SourceGraphic" in2="goo" operator="atop" />
+        </filter>
+      </defs>
+    </svg>
+
+    <div class="stage" id="stage">
+      <div class="cluster" id="cluster" data-state="during_playback">
+        <div class="jelly-backdrop">
+          <div class="pill-shape"></div>
+          <div class="bubble-shape"></div>
+        </div>
+        <div class="fg">
+          <div class="pill-fg" id="pill"></div>
+          <button class="bubble-fg" id="bubble" title="Click to open Connected Earbuds"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>iSla — Phase 1 Live Preview (Click trực tiếp lên Notch hoặc chọn trạng thái)</h3>
+      <div class="row" id="buttons"></div>
+      <div class="row">
+        <label style="font-size:13px;color:#1c1c1e;">Pin tai nghe: <strong id="batVal">75%</strong></label>
+        <input id="batRange" type="range" min="5" max="100" value="75" style="flex:1;" />
+        <button class="chip" id="togglePlay">Pause / Play</button>
+      </div>
+      <div class="hint">
+        Gợi ý test Jelly Split: chuyển qua lại giữa <strong>Playing</strong> ↔ <strong>During Playback</strong> ↔ <strong>Playdeck</strong> ↔ <strong>Connected</strong> để xem hiệu ứng tách/hút giọt dẻo!
+      </div>
+    </div>
+
+    <script>
+      const ART = "../../apps/desktop/ui/public/isla-icon.png";
+      let state = "during_playback";
+      let isPlaying = true;
+      let battery = 75;
+      let elapsed = 50;
+      const duration = 241;
+
+      const earbudsSvg = (sz) => `
+        <svg width="${sz}" height="${sz}" viewBox="0 0 36 36" fill="none">
+          <path d="M11.6 7.5C8.5 7.5 6.2 9.9 6.2 13.1C6.2 15.6 7.6 17.5 9.6 18.2V27.6C9.6 28.6 10.4 29.4 11.4 29.4C12.4 29.4 13.2 28.6 13.2 27.6V18.1C15.1 17.4 16.5 15.5 16.5 13.1C16.5 9.9 14.5 7.5 11.6 7.5Z" fill="#FFF"/>
+          <ellipse cx="13.8" cy="12.6" rx="1.2" ry="1.8" fill="#1C1C1E"/>
+          <rect x="10.7" y="21.5" width="1.2" height="4.2" rx="0.6" fill="#D1D1D6"/>
+          <path d="M24.4 7.5C27.5 7.5 29.8 9.9 29.8 13.1C29.8 15.6 28.4 17.5 26.4 18.2V27.6C26.4 28.6 25.6 29.4 24.6 29.4C23.6 29.4 22.8 28.6 22.8 27.6V18.1C20.9 17.4 19.5 15.5 19.5 13.1C19.5 9.9 21.5 7.5 24.4 7.5Z" fill="#FFF"/>
+          <ellipse cx="22.2" cy="12.6" rx="1.2" ry="1.8" fill="#1C1C1E"/>
+          <rect x="24.1" y="21.5" width="1.2" height="4.2" rx="0.6" fill="#D1D1D6"/>
+        </svg>`;
+
+      const waveHtml = (sm) => `
+        <div class="wave ${sm ? "sm" : ""} ${isPlaying ? "" : "paused"}">
+          <span class="bar b1"></span><span class="bar b2"></span><span class="bar b3"></span>
+          <span class="bar b4"></span><span class="bar b5"></span><span class="bar b6"></span>
+        </div>`;
+
+      const batSvg = (pct, large) => {
+        const px = large ? 48 : 22, sw = large ? 4 : 2.3;
+        const r = (px - sw) / 2, c = 2 * Math.PI * r, off = c * (1 - pct / 100);
+        return `
+          <div class="bat" style="width:${px}px;height:${px}px">
+            <svg width="${px}" height="${px}" viewBox="0 0 ${px} ${px}">
+              <circle cx="${px/2}" cy="${px/2}" r="${r}" fill="none" stroke="rgba(48,209,88,0.24)" stroke-width="${sw}"/>
+              <circle cx="${px/2}" cy="${px/2}" r="${r}" fill="none" stroke="#30D158" stroke-width="${sw}"
+                stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${off}" transform="rotate(-90 ${px/2} ${px/2})"/>
+            </svg>
+            <span class="bat-txt" style="font-size:${large ? 12 : 8.5}px">${pct}${large ? "%" : ""}</span>
+          </div>`;
+      };
+
+      const fmt = (s) => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
+
+      const STATES = [
+        ["normal", "Normal"],
+        ["playing", "Playing"],
+        ["playdeck", "Playdeck"],
+        ["connect", "Connect (BT)"],
+        ["connected", "Connected (BT)"],
+        ["during_playback", "During Playback (Jelly Split)"],
+      ];
+
+      function render() {
+        const cluster = document.getElementById("cluster");
+        const pill = document.getElementById("pill");
+        const bubble = document.getElementById("bubble");
+        cluster.dataset.state = state;
+        bubble.innerHTML = earbudsSvg(20);
+
+        if (state === "normal") {
+          pill.innerHTML = "";
+        } else if (state === "playing") {
+          pill.innerHTML = `<div class="compact-row"><img class="art-sm" src="${ART}"/>${waveHtml(true)}</div>`;
+        } else if (state === "during_playback") {
+          pill.innerHTML = `<div class="compact-row"><img class="art-sm" src="${ART}"/><span></span></div>`;
+        } else if (state === "connect") {
+          pill.innerHTML = `<div class="compact-row">${earbudsSvg(20)}${batSvg(battery, false)}</div>`;
+        } else if (state === "connected") {
+          pill.innerHTML = `
+            <div class="connected">
+              <div class="conn-left">
+                ${earbudsSvg(34)}
+                <div><div class="conn-sub">Connected</div><div class="conn-name">Redmi Bud 6 Play</div></div>
+              </div>
+              ${batSvg(battery, true)}
+            </div>`;
+        } else if (state === "playdeck") {
+          const pct = Math.min(100, (elapsed / duration) * 100);
+          pill.innerHTML = `
+            <div class="playdeck" onclick="event.stopPropagation()">
+              <div class="pd-top">
+                <img class="pd-art" src="${ART}"/>
+                <div class="pd-meta"><div class="pd-title">iSla</div><div class="pd-artist">Sebastian</div></div>
+                <div class="pd-ring">${waveHtml(false)}</div>
+              </div>
+              <div class="pd-prog">
+                <span class="time">${fmt(elapsed)}</span>
+                <div class="track" id="scrub"><div class="fill" style="width:${pct}%"></div></div>
+                <span class="time" style="text-align:right">-${fmt(duration - elapsed)}</span>
+              </div>
+              <div class="pd-ctrls">
+                <button class="btn" id="prevBtn"><svg width="24" height="20" viewBox="0 0 24 20" fill="currentColor"><path d="M11.6 10.8L20.4 16.2C21.1 16.6 22 16.1 22 15.3V4.7C22 3.9 21.1 3.4 20.4 3.8L11.6 9.2C11 9.6 11 10.4 11.6 10.8Z"/><path d="M2.4 10.8L11.2 16.2C11.9 16.6 12.8 16.1 12.8 15.3V4.7C12.8 3.9 11.9 3.4 11.2 3.8L2.4 9.2C1.8 9.6 1.8 10.4 2.4 10.8Z"/></svg></button>
+                <button class="btn" id="playBtn">${isPlaying
+                  ? '<svg width="20" height="22" viewBox="0 0 20 22" fill="currentColor"><rect x="2.5" y="2" width="5.2" height="18" rx="2.2"/><rect x="12.3" y="2" width="5.2" height="18" rx="2.2"/></svg>'
+                  : '<svg width="22" height="24" viewBox="0 0 22 24" fill="currentColor"><path d="M4.2 2.4C3 1.7 1.5 2.6 1.5 4V20C1.5 21.4 3 22.3 4.2 21.6L18.4 13.6C19.6 12.9 19.6 11.1 18.4 10.4L4.2 2.4Z"/></svg>'
+                }</button>
+                <button class="btn" id="nextBtn"><svg width="24" height="20" viewBox="0 0 24 20" fill="currentColor"><path d="M12.4 9.2L3.6 3.8C2.9 3.4 2 3.9 2 4.7V15.3C2 16.1 2.9 16.6 3.6 16.2L12.4 10.8C13 10.4 13 9.6 12.4 9.2Z"/><path d="M21.6 9.2L12.8 3.8C12.1 3.4 11.2 3.9 11.2 4.7V15.3C11.2 16.1 12.1 16.6 12.8 16.2L21.6 10.8C22.2 10.4 22.2 9.6 21.6 9.2Z"/></svg></button>
+                <button class="btn airplay" id="airplayBtn" title="Switch to Connected Earbuds"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 17A9 9 0 1 1 19 17"/><path d="M8.2 14.8A5.2 5.2 0 1 1 15.8 14.8"/><circle cx="12" cy="11.5" r="1.4" fill="currentColor" stroke="none"/><path d="M12 15.6L16.4 21H7.6L12 15.6Z" fill="currentColor" stroke="none"/></svg></button>
+              </div>
+            </div>`;
+          document.getElementById("playBtn").onclick = () => { isPlaying = !isPlaying; render(); };
+          document.getElementById("prevBtn").onclick = () => { elapsed = 0; render(); };
+          document.getElementById("nextBtn").onclick = () => { elapsed = 0; render(); };
+          document.getElementById("airplayBtn").onclick = () => { state = "connected"; render(); };
+          document.getElementById("scrub").onclick = (e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            elapsed = Math.round(((e.clientX - r.left) / r.width) * duration);
+            render();
+          };
+        }
+
+        const btns = document.getElementById("buttons");
+        btns.innerHTML = STATES.map(([k, label]) =>
+          `<button class="chip ${state === k ? "active" : ""}" data-k="${k}">${label}</button>`
+        ).join("");
+        btns.querySelectorAll("button").forEach((b) => (b.onclick = () => { state = b.dataset.k; render(); }));
+      }
+
+      document.getElementById("pill").onclick = () => {
+        if (state === "playing" || state === "during_playback") state = "playdeck";
+        else if (state === "connect") state = "connected";
+        else if (state === "connected") state = "during_playback";
+        render();
+      };
+      document.getElementById("bubble").onclick = (e) => { e.stopPropagation(); state = "connected"; render(); };
+      document.getElementById("stage").onclick = (e) => {
+        if (e.target.id === "stage" && (state === "playdeck" || state === "connected")) {
+          state = "during_playback"; render();
+        }
+      };
+      document.getElementById("batRange").oninput = (e) => {
+        battery = Number(e.target.value);
+        document.getElementById("batVal").textContent = `${battery}%`;
+        render();
+      };
+      document.getElementById("togglePlay").onclick = () => { isPlaying = !isPlaying; render(); };
+      setInterval(() => { if (isPlaying && elapsed < duration) { elapsed++; if (state === "playdeck") render(); } }, 1000);
+      render();
+    </script>
+  </body>
+</html>

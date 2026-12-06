@@ -1,0 +1,49 @@
+export interface MediaSessionSnapshot {
+  app_id: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  is_playing: boolean;
+  position_secs: number;
+  duration_secs: number;
+  artwork_data_url: string | null;
+}
+
+export interface BluetoothAudioSnapshot {
+  device_name: string;
+  connected: boolean;
+  battery_percent: number | null;
+}
+
+export interface LiveOsSnapshot {
+  media: MediaSessionSnapshot | null;
+  bluetooth: BluetoothAudioSnapshot | null;
+}
+
+export type NotchVisualState =
+  | "normal"
+  | "playing"
+  | "playdeck"
+  | "connect"
+  | "connected"
+  | "during_playback";
+
+export type MediaCommandPayload =
+  | { action: "toggle_play_pause" }
+  | { action: "next" }
+  | { action: "previous" }
+  | { action: "seek"; position_secs: number };
+
+export function formatElapsed(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+export function formatRemaining(position: number, duration: number): string {
+  const rem = Math.max(0, Math.floor(duration - position));
+  const mins = Math.floor(rem / 60);
+  const secs = rem % 60;
+  return `-${mins}:${secs.toString().padStart(2, "0")}`;
+}

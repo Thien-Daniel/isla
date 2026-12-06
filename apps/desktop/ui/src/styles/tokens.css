@@ -1,20 +1,50 @@
 /*
- * Isla Design Tokens (Placeholder Skeleton)
- * -----------------------------------------
- * All exact dimensions, radii, colors, blur intensities, typography scales,
- * and jelly spring parameters will be filled directly from `/design` specs.
+ * iSla Design Tokens — Phase 1 (Media & Bluetooth Spec 1:1)
+ * Calibrated directly from `design/phase1-notch/media-and-bluetooth-spec.png`
  */
 
 :root {
   --isla-notch-bg: #000000;
-  --isla-surface-glass: rgba(28, 28, 30, 0.78);
+  --isla-surface-glass: rgba(24, 24, 26, 0.84);
   --isla-text-primary: #ffffff;
-  --isla-text-secondary: rgba(255, 255, 255, 0.65);
+  --isla-text-secondary: #8e8e93;
+  --isla-track-bg: #3a3a3c;
+  --isla-track-fill: #e5e5ea;
+  --isla-battery-green: #30d158;
+  --isla-battery-track: rgba(48, 209, 88, 0.24);
+  --isla-wave-start: #f472b6;
+  --isla-wave-mid: #e879f9;
+  --isla-wave-end: #a855f7;
 
-  /* Placeholder geometry — awaiting exact design spec */
-  --isla-notch-idle-width: 126px;
-  --isla-notch-idle-height: 36px;
-  --isla-notch-radius: 9999px;
+  /* 1:1 Dynamic Notch state dimensions */
+  --notch-normal-w: 112px;
+  --notch-normal-h: 32px;
+
+  --notch-compact-w: 214px;
+  --notch-compact-h: 34px;
+
+  --notch-split-pill-w: 172px;
+  --notch-split-bubble: 34px;
+  --notch-split-gap: 9px;
+
+  --notch-playdeck-w: 356px;
+  --notch-playdeck-h: 162px;
+  --notch-playdeck-r: 38px;
+
+  --notch-connected-w: 356px;
+  --notch-connected-h: 80px;
+  --notch-connected-r: 40px;
+
+  /* Apple-grade elastic spring curves */
+  --spring-morph: cubic-bezier(0.32, 1.26, 0.46, 1);
+  --spring-jelly: cubic-bezier(0.34, 1.48, 0.52, 1);
+  --ease-fade: cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
 html,
@@ -27,5 +57,7 @@ body,
   background: transparent;
   overflow: hidden;
   user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI",
+    Inter, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
