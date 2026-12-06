@@ -1,0 +1,13 @@
+[package]
+name = "isla-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+isla-core.workspace = true
+isla-ipc.workspace = true
+serde.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+thiserror.workspace = true

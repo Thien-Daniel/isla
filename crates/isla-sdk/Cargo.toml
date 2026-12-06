@@ -1,0 +1,13 @@
+[package]
+name = "isla-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lightweight SDK for pushing 3rd-party Live Activities into the Isla Dynamic Notch."
+
+[dependencies]
+isla-core.workspace = true
+isla-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

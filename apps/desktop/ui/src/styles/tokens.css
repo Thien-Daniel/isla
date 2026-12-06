@@ -1,0 +1,31 @@
+/*
+ * Isla Design Tokens (Placeholder Skeleton)
+ * -----------------------------------------
+ * All exact dimensions, radii, colors, blur intensities, typography scales,
+ * and jelly spring parameters will be filled directly from `/design` specs.
+ */
+
+:root {
+  --isla-notch-bg: #000000;
+  --isla-surface-glass: rgba(28, 28, 30, 0.78);
+  --isla-text-primary: #ffffff;
+  --isla-text-secondary: rgba(255, 255, 255, 0.65);
+
+  /* Placeholder geometry — awaiting exact design spec */
+  --isla-notch-idle-width: 126px;
+  --isla-notch-idle-height: 36px;
+  --isla-notch-radius: 9999px;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
