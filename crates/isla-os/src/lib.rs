@@ -3,8 +3,8 @@
 //! Responsibilities:
 //! - Global shutdown hotkey (`Ctrl + Alt + Shift + F11`)
 //! - System Media Transport Controls (SMTC) listener & controls for Now Playing
-//! - Windows Bluetooth Audio & Battery detector (AirPods-style Notch HUD)
-//! - Privacy Indicator dots & System HUD models
+//! - True-Connected Windows Bluetooth Audio & Battery detector (`DEVPKEY_Device_IsConnected`)
+//! - Non-activating, DPI-aware Win32 Notch overlay cursor hit-testing & outside-click detector
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -13,6 +13,8 @@ use thiserror::Error;
 mod windows_bluetooth;
 #[cfg(windows)]
 mod windows_media;
+#[cfg(windows)]
+mod windows_overlay;
 
 /// Canonical emergency/quick-exit shortcut requested for iSla.
 pub const GLOBAL_EXIT_HOTKEY_LABEL: &str = "Ctrl+Alt+Shift+F11";
@@ -25,6 +27,35 @@ pub enum OsBridgeError {
     MediaCommandFailed(String),
     #[error("OS feature not supported on this platform: {0}")]
     UnsupportedPlatform(&'static str),
+}
+
+/// Logical CSS pixel rectangle of the active Notch pill/card inside the overlay window.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct NotchHitBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Default for NotchHitBounds {
+    fn default() -> Self {
+        // Default centered `Normal` pill (112x32) inside a 520x260 overlay window at y=6
+        Self {
+            x: (520.0 - 112.0) / 2.0,
+            y: 6.0,
+            width: 112.0,
+            height: 32.0,
+        }
+    }
+}
+
+/// Result of a single Win32 cursor hit-test tick.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OverlayTickResult {
+    pub cursor_inside: bool,
+    pub passthrough: bool,
+    pub clicked_outside: bool,
 }
 
 /// Snapshot of the currently playing system media session (Spotify, Chrome, YouTube, VLC, etc.).
@@ -66,7 +97,6 @@ pub struct LiveOsSnapshot {
 }
 
 /// Privacy sensor categories represented by the 5 colored status dots on the iSla Notch.
-/// Exact color-to-sensor mapping will follow the annotated design spec 1:1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivacySensorKind {
@@ -94,7 +124,6 @@ pub enum SystemHudEvent {
     Brightness { level: u8 },
     PrivacyDots { indicators: Vec<PrivacyIndicator> },
     Battery { percent: u8, charging: bool },
-    /// Any Bluetooth earbuds/headphones rendered with an AirPods-style Notch popup.
     BluetoothAudio {
         device_name: String,
         connected: bool,
@@ -125,7 +154,7 @@ impl Default for GlobalExitShortcut {
     }
 }
 
-/// Polls both current Windows SMTC media session and connected Bluetooth audio battery.
+/// Polls both current Windows SMTC media session and genuinely connected Bluetooth audio.
 pub fn poll_live_os_state() -> LiveOsSnapshot {
     LiveOsSnapshot {
         media: poll_current_media(),
@@ -158,7 +187,7 @@ pub fn send_media_command(cmd: MediaControlCommand) -> Result<(), OsBridgeError>
     }
 }
 
-/// Detects connected Bluetooth earbuds/headphones and reads their battery level from Windows PnP.
+/// Detects genuinely connected Bluetooth earbuds/headphones (`IsConnected == true`) and battery.
 pub fn poll_connected_bluetooth_audio() -> Option<BluetoothAudioSnapshot> {
     #[cfg(windows)]
     {
@@ -167,5 +196,40 @@ pub fn poll_connected_bluetooth_audio() -> Option<BluetoothAudioSnapshot> {
     #[cfg(not(windows))]
     {
         None
+    }
+}
+
+/// Configures the Notch overlay HWND (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT`).
+pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
+    #[cfg(windows)]
+    {
+        windows_overlay::configure_notch_overlay_hwnd(raw_hwnd);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = raw_hwnd;
+    }
+}
+
+/// Performs one DPI-aware Win32 cursor hit-test tick and toggles `WS_EX_TRANSPARENT` cleanly.
+pub fn tick_overlay_cursor(
+    raw_hwnd: isize,
+    bounds: NotchHitBounds,
+    currently_passthrough: bool,
+    was_mouse_down: &mut bool,
+) -> OverlayTickResult {
+    #[cfg(windows)]
+    {
+        windows_overlay::tick_overlay_cursor(
+            raw_hwnd,
+            bounds,
+            currently_passthrough,
+            was_mouse_down,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (raw_hwnd, bounds, currently_passthrough, was_mouse_down);
+        OverlayTickResult::default()
     }
 }

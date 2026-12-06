@@ -1,8 +1,10 @@
 //! iSla unified desktop shell (Tauri v2 + Rust Core).
 //!
 //! Architectural highlights:
-//! - Always-on lightweight Dynamic Notch overlay window (`notch`), auto-centered at top of screen.
-//! - Native Windows SMTC media listener + control & Bluetooth audio battery monitor.
+//! - Non-activating, topmost Dynamic Notch overlay window (`notch`), auto-centered at top of screen.
+//! - Rust-driven Win32 `GetCursorPos` hit-test loop (`40Hz`, 0% CPU) eliminating `WS_EX_TRANSPARENT`
+//!   lockout and automatically collapsing expanded cards when the user clicks outside.
+//! - True-Connected Windows Bluetooth Audio (`DEVPKEY_Device_IsConnected`) & SMTC Media bridge.
 //! - Lazy-loaded mini-app windows created on demand and destroyed on close to minimize RAM.
 //! - Global shutdown hotkey (`Ctrl + Alt + Shift + F11`) cleanly exits the entire app.
 
@@ -13,7 +15,10 @@ use std::sync::{
 use std::time::Duration;
 
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
-use isla_os::{poll_live_os_state, send_media_command, LiveOsSnapshot, MediaControlCommand};
+use isla_os::{
+    configure_notch_overlay_hwnd, poll_live_os_state, send_media_command, tick_overlay_cursor,
+    LiveOsSnapshot, MediaControlCommand, NotchHitBounds,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder,
@@ -81,6 +86,7 @@ impl MiniAppId {
 pub struct IslaAppState {
     pub engine: Mutex<NotchEngine>,
     pub live_os: Mutex<LiveOsSnapshot>,
+    pub hit_bounds: Arc<Mutex<NotchHitBounds>>,
     pub running: Arc<AtomicBool>,
 }
 
@@ -113,12 +119,11 @@ fn media_command(cmd: MediaControlCommand) -> Result<(), String> {
     send_media_command(cmd).map_err(|e| e.to_string())
 }
 
-/// Toggles cursor pass-through on the transparent Notch overlay window.
+/// Updates the active logical CSS bounding box of the Notch pill/card for Win32 cursor hit-testing.
 #[tauri::command]
-fn set_click_through(app: AppHandle, ignore: bool) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("notch") {
-        win.set_ignore_cursor_events(ignore)
-            .map_err(|e| e.to_string())?;
+fn update_notch_bounds(bounds: NotchHitBounds, state: State<'_, IslaAppState>) -> Result<(), String> {
+    if let Ok(mut guard) = state.hit_bounds.lock() {
+        *guard = bounds;
     }
     Ok(())
 }
@@ -152,22 +157,29 @@ fn quit_isla(app: AppHandle, state: State<'_, IslaAppState>) {
     app.exit(0);
 }
 
-fn position_notch_top_center(app: &AppHandle) {
+fn setup_notch_window(app: &AppHandle) -> isize {
     let Some(win) = app.get_webview_window("notch") else {
-        return;
-    };
-    let Ok(Some(monitor)) = win.primary_monitor() else {
-        return;
-    };
-    let Ok(win_size) = win.outer_size() else {
-        return;
+        return 0;
     };
 
-    let mon_pos = monitor.position();
-    let mon_size = monitor.size();
-    let x = mon_pos.x + (mon_size.width as i32 - win_size.width as i32) / 2;
-    let y = mon_pos.y;
-    let _ = win.set_position(PhysicalPosition::new(x, y));
+    if let (Ok(Some(monitor)), Ok(win_size)) = (win.primary_monitor(), win.outer_size()) {
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let x = mon_pos.x + (mon_size.width as i32 - win_size.width as i32) / 2;
+        let y = mon_pos.y;
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = win.hwnd() {
+            let raw = hwnd.0 as isize;
+            configure_notch_overlay_hwnd(raw);
+            return raw;
+        }
+    }
+
+    0
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -177,13 +189,18 @@ pub fn run() {
         Code::F11,
     );
     let running = Arc::new(AtomicBool::new(true));
+    let hit_bounds = Arc::new(Mutex::new(NotchHitBounds::default()));
+
     let running_for_shortcut = Arc::clone(&running);
     let running_for_poller = Arc::clone(&running);
+    let running_for_cursor = Arc::clone(&running);
+    let bounds_for_cursor = Arc::clone(&hit_bounds);
 
     tauri::Builder::default()
         .manage(IslaAppState {
             engine: Mutex::new(NotchEngine::new(SpringPhysics::default())),
             live_os: Mutex::new(LiveOsSnapshot::default()),
+            hit_bounds,
             running,
         })
         .plugin(
@@ -197,26 +214,62 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
-            // Register global emergency/quick-exit hotkey: Ctrl + Alt + Shift + F11
+            // 1. Register global emergency/quick-exit hotkey: Ctrl + Alt + Shift + F11
             let _ = app.global_shortcut().register(exit_shortcut);
 
-            // Place transparent Notch overlay cleanly at top-center of primary display
-            position_notch_top_center(app.handle());
+            // 2. Position Notch top-center & apply Win32 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            let raw_hwnd = setup_notch_window(app.handle());
 
-            // Lightweight background OS poller (SMTC Media + Bluetooth Earbuds battery)
-            let handle = app.handle().clone();
+            // 3. Spawn 40Hz Win32 cursor hit-test & outside-click watcher (0% CPU, zero lockout)
+            let cursor_handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("isla-win32-cursor".into())
+                .spawn(move || {
+                    let mut passthrough = true;
+                    let mut was_mouse_down = false;
+                    let mut was_inside = false;
+
+                    while running_for_cursor.load(Ordering::SeqCst) {
+                        let bounds = bounds_for_cursor
+                            .lock()
+                            .map(|g| *g)
+                            .unwrap_or_default();
+
+                        let res = tick_overlay_cursor(
+                            raw_hwnd,
+                            bounds,
+                            passthrough,
+                            &mut was_mouse_down,
+                        );
+                        passthrough = res.passthrough;
+
+                        if res.cursor_inside != was_inside {
+                            was_inside = res.cursor_inside;
+                            let _ = cursor_handle.emit("isla://cursor-inside", res.cursor_inside);
+                        }
+                        if res.clicked_outside {
+                            let _ = cursor_handle.emit("isla://outside-click", ());
+                        }
+
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                })
+                .ok();
+
+            // 4. Spawn lightweight background OS poller (SMTC Media + True-Connected Bluetooth)
+            let os_handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("isla-os-poller".into())
                 .spawn(move || {
-                    let mut last_snapshot = LiveOsSnapshot::default();
+                    let mut last_snapshot: Option<LiveOsSnapshot> = None;
                     while running_for_poller.load(Ordering::SeqCst) {
                         let current = poll_live_os_state();
-                        if current != last_snapshot {
-                            if let Ok(mut guard) = handle.state::<IslaAppState>().live_os.lock() {
+                        if last_snapshot.as_ref() != Some(&current) {
+                            if let Ok(mut guard) = os_handle.state::<IslaAppState>().live_os.lock() {
                                 *guard = current.clone();
                             }
-                            let _ = handle.emit("isla://live-state", &current);
-                            last_snapshot = current;
+                            let _ = os_handle.emit("isla://live-state", &current);
+                            last_snapshot = Some(current);
                         }
                         std::thread::sleep(Duration::from_millis(850));
                     }
@@ -230,7 +283,7 @@ pub fn run() {
             set_notch_expanded,
             get_live_state,
             media_command,
-            set_click_through,
+            update_notch_bounds,
             open_mini_app,
             quit_isla,
         ])

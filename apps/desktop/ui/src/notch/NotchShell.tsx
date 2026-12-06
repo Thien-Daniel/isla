@@ -24,10 +24,21 @@ import "./notch.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-/** Fallback artwork matching the user's spec when a media source has no thumbnail. */
 const DEFAULT_ARTWORK = "/isla-icon.png";
 
-/** Preview data used only when opened outside Tauri (e.g. `vite dev` in browser). */
+/** Idle placeholder shown when user clicks the `Normal` Notch while nothing is playing yet. */
+const IDLE_PLAYDECK_MEDIA: MediaSessionSnapshot = {
+  app_id: "isla.idle",
+  title: "Not Playing",
+  artist: "Play music or video to control here",
+  album: null,
+  is_playing: false,
+  position_secs: 0,
+  duration_secs: 0,
+  artwork_data_url: DEFAULT_ARTWORK,
+};
+
+/** Preview data used ONLY in standalone browser dev (`npm run dev` outside Tauri). */
 const DEV_DEMO_MEDIA: MediaSessionSnapshot = {
   app_id: "demo.isla",
   title: "iSla",
@@ -53,9 +64,14 @@ export function NotchShell() {
     IS_TAURI ? null : DEV_DEMO_BLUETOOTH
   );
   const [expandedTarget, setExpandedTarget] = createSignal<"none" | "playdeck" | "connected">("none");
-  const [localPosition, setLocalPosition] = createSignal(50);
+  const [hovered, setHovered] = createSignal(false);
+  const [useGoo, setUseGoo] = createSignal(false);
+  const [localPosition, setLocalPosition] = createSignal(0);
 
+  let clusterRef: HTMLDivElement | undefined;
   let btToastTimer: number | undefined;
+  let gooOffTimer: number | undefined;
+  let boundsRafId = 0;
   let lastBtConnected = false;
 
   // Compute canonical 1:1 visual state from live OS signals + user expansion
@@ -64,7 +80,7 @@ export function NotchShell() {
     const bt = bluetooth();
     const expanded = expandedTarget();
 
-    if (expanded === "playdeck" && m) return "playdeck";
+    if (expanded === "playdeck") return "playdeck";
     if (expanded === "connected" && bt?.connected) return "connected";
 
     if (m && bt?.connected) return "during_playback";
@@ -73,15 +89,55 @@ export function NotchShell() {
     return "normal";
   });
 
-  // Keep local position smoothly ticking at 1Hz while playing
+  // Enable liquid SVG gooey filter ONLY during dual-bubble Jelly Split & its 520ms morph transitions
   createEffect(() => {
-    const m = media();
-    if (m) {
-      setLocalPosition(m.position_secs);
+    const state = visualState();
+    window.clearTimeout(gooOffTimer);
+    if (state === "during_playback") {
+      setUseGoo(true);
+    } else if (useGoo()) {
+      gooOffTimer = window.setTimeout(() => setUseGoo(false), 540);
     }
   });
 
+  // Continuously sync exact Notch bounding rect to Rust's Win32 `GetCursorPos` hit-tester
+  function syncBoundsForDuration(durationMs = 560) {
+    if (!IS_TAURI) return;
+    window.cancelAnimationFrame(boundsRafId);
+    const start = performance.now();
+
+    const step = (now: number) => {
+      if (clusterRef) {
+        const r = clusterRef.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          void invoke("update_notch_bounds", {
+            bounds: { x: r.left, y: r.top, width: r.width, height: r.height },
+          }).catch(() => {});
+        }
+      }
+      if (now - start < durationMs) {
+        boundsRafId = window.requestAnimationFrame(step);
+      }
+    };
+
+    boundsRafId = window.requestAnimationFrame(step);
+  }
+
+  createEffect(() => {
+    // Trigger bounds sync whenever visual state or hover swell changes
+    visualState();
+    hovered();
+    syncBoundsForDuration(580);
+  });
+
+  createEffect(() => {
+    const m = media();
+    setLocalPosition(m ? m.position_secs : 0);
+  });
+
   onMount(() => {
+    syncBoundsForDuration(300);
+
     const tick = window.setInterval(() => {
       const m = media();
       if (m && m.is_playing && m.duration_secs > 0) {
@@ -97,38 +153,53 @@ export function NotchShell() {
       const nowConnected = Boolean(snap.bluetooth?.connected);
       setBluetooth(snap.bluetooth);
 
-      // Auto-pop "Connected" AirPods-style banner for 3.5s on newly connected earbuds
+      // Auto-pop "Connected" AirPods-style banner for 3.5s ONLY when earbuds newly connect
       if (nowConnected && !lastBtConnected) {
         setExpandedTarget("connected");
         window.clearTimeout(btToastTimer);
         btToastTimer = window.setTimeout(() => {
           setExpandedTarget((cur) => (cur === "connected" ? "none" : cur));
         }, 3500);
+      } else if (!nowConnected && expandedTarget() === "connected") {
+        setExpandedTarget("none");
       }
       lastBtConnected = nowConnected;
     };
 
     invoke<LiveOsSnapshot>("get_live_state").then(applySnapshot).catch(() => {});
 
-    let unlistenFn: (() => void) | undefined;
+    const cleanups: Array<() => void> = [];
     listen<LiveOsSnapshot>("isla://live-state", (ev) => applySnapshot(ev.payload))
-      .then((fn) => {
-        unlistenFn = fn;
-      })
+      .then((fn) => cleanups.push(fn))
+      .catch(() => {});
+
+    listen<boolean>("isla://cursor-inside", (ev) => setHovered(ev.payload))
+      .then((fn) => cleanups.push(fn))
+      .catch(() => {});
+
+    // Automatically collapse Playdeck / Connected when user clicks anywhere outside on Windows!
+    listen("isla://outside-click", () => {
+      if (expandedTarget() !== "none") {
+        setExpandedTarget("none");
+      }
+    })
+      .then((fn) => cleanups.push(fn))
       .catch(() => {});
 
     onCleanup(() => {
       window.clearTimeout(btToastTimer);
-      unlistenFn?.();
+      window.clearTimeout(gooOffTimer);
+      window.cancelAnimationFrame(boundsRafId);
+      cleanups.forEach((fn) => fn());
     });
   });
 
   async function sendMedia(cmd: MediaCommandPayload) {
+    if (!media()) return;
     if (IS_TAURI) {
       await invoke("media_command", { cmd }).catch(() => {});
       return;
     }
-    // Interactive browser preview fallback
     setMedia((cur) => {
       if (!cur) return cur;
       if (cmd.action === "toggle_play_pause") {
@@ -148,7 +219,7 @@ export function NotchShell() {
 
   function handlePillClick() {
     const state = visualState();
-    if (state === "playing" || state === "during_playback") {
+    if (state === "normal" || state === "playing" || state === "during_playback") {
       setExpandedTarget("playdeck");
     } else if (state === "connect") {
       setExpandedTarget("connected");
@@ -164,12 +235,6 @@ export function NotchShell() {
     }
   }
 
-  function handleStageClick(e: MouseEvent) {
-    if (e.target === e.currentTarget && expandedTarget() !== "none") {
-      setExpandedTarget("none");
-    }
-  }
-
   function handleSeek(e: MouseEvent) {
     e.stopPropagation();
     const m = media();
@@ -181,11 +246,8 @@ export function NotchShell() {
     void sendMedia({ action: "seek", position_secs: targetSecs });
   }
 
-  function setPassThrough(ignore: boolean) {
-    if (IS_TAURI) {
-      void invoke("set_click_through", { ignore }).catch(() => {});
-    }
-  }
+  const activeDeckMedia = createMemo(() => media() ?? IDLE_PLAYDECK_MEDIA);
+  const hasRealMedia = createMemo(() => Boolean(media()));
 
   const progressPercent = createMemo(() => {
     const m = media();
@@ -197,17 +259,28 @@ export function NotchShell() {
     <main
       class="isla-stage"
       data-component="isla-notch-shell"
-      onClick={handleStageClick}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && expandedTarget() !== "none") {
+          setExpandedTarget("none");
+        }
+      }}
     >
-      {/* Liquid Jelly Metaball SVG Filter (applied ONLY to black backdrop layer) */}
+      {/* Generous filter region prevents any edge clipping during liquid jelly split/merge */}
       <svg class="isla-goo-defs" aria-hidden="true">
         <defs>
-          <filter id="isla-jelly-goo">
-            <feGaussianBlur in="SourceGraphic" stdDeviation="6.5" result="blur" />
+          <filter
+            id="isla-jelly-goo"
+            x="-35%"
+            y="-50%"
+            width="170%"
+            height="200%"
+            color-interpolation-filters="sRGB"
+          >
+            <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur" />
             <feColorMatrix
               in="blur"
               type="matrix"
-              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"
+              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 21 -9"
               result="goo"
             />
             <feComposite in="SourceGraphic" in2="goo" operator="atop" />
@@ -216,14 +289,13 @@ export function NotchShell() {
       </svg>
 
       <div
-        class="isla-notch-cluster"
+        ref={clusterRef}
+        class={`isla-notch-cluster ${hovered() ? "is-hovered" : ""} ${useGoo() ? "use-goo" : ""}`}
         data-state={visualState()}
-        onMouseEnter={() => setPassThrough(false)}
-        onMouseLeave={() => {
-          if (expandedTarget() === "none") setPassThrough(true);
-        }}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
       >
-        {/* Layer 1: Liquid Jelly Silhouette */}
+        {/* Layer 1: Top-Anchored Black Capsule & Jelly Silhouette */}
         <div class="isla-jelly-backdrop" aria-hidden="true">
           <div class="isla-pill-shape" />
           <div class="isla-bubble-shape" />
@@ -276,81 +348,92 @@ export function NotchShell() {
               )}
             </Show>
 
-            {/* Expanded Media Card: Playdeck */}
-            <Show when={visualState() === "playdeck" && media()}>
-              {(m) => (
-                <div class="isla-playdeck" onClick={(e) => e.stopPropagation()}>
-                  <div class="isla-playdeck-top">
-                    <img
-                      class="isla-playdeck-art"
-                      src={m().artwork_data_url || DEFAULT_ARTWORK}
-                      alt={m().title}
-                    />
-                    <div class="isla-playdeck-meta">
-                      <div class="isla-playdeck-title">{m().title}</div>
-                      <div class="isla-playdeck-artist">{m().artist || "Unknown Artist"}</div>
-                    </div>
-                    <div class="isla-playdeck-icon-ring" title="Audio Playing">
-                      <AudioWaveform playing={m().is_playing} />
+            {/* Expanded Media Card: Playdeck (Live Media or Idle "Not Playing") */}
+            <Show when={visualState() === "playdeck"}>
+              <div class="isla-playdeck" onClick={(e) => e.stopPropagation()}>
+                <div class="isla-playdeck-top">
+                  <img
+                    class="isla-playdeck-art"
+                    src={activeDeckMedia().artwork_data_url || DEFAULT_ARTWORK}
+                    alt={activeDeckMedia().title}
+                  />
+                  <div class="isla-playdeck-meta">
+                    <div class="isla-playdeck-title">{activeDeckMedia().title}</div>
+                    <div class="isla-playdeck-artist">
+                      {activeDeckMedia().artist || "Unknown Artist"}
                     </div>
                   </div>
-
-                  <div class="isla-playdeck-progress">
-                    <span class="isla-time">{formatElapsed(localPosition())}</span>
-                    <div class="isla-scrub-hit" onClick={handleSeek} title="Seek">
-                      <div class="isla-scrub-track">
-                        <div
-                          class="isla-scrub-fill"
-                          style={{ width: `${progressPercent()}%` }}
-                        />
-                      </div>
-                    </div>
-                    <span class="isla-time is-end">
-                      {formatRemaining(localPosition(), m().duration_secs)}
-                    </span>
-                  </div>
-
-                  <div class="isla-playdeck-controls">
-                    <button
-                      class="isla-ctrl-btn"
-                      aria-label="Previous"
-                      onClick={() => void sendMedia({ action: "previous" })}
-                    >
-                      <PrevIcon />
-                    </button>
-                    <button
-                      class="isla-ctrl-btn"
-                      aria-label={m().is_playing ? "Pause" : "Play"}
-                      onClick={() => void sendMedia({ action: "toggle_play_pause" })}
-                    >
-                      <Show when={m().is_playing} fallback={<PlayIcon />}>
-                        <PauseIcon />
-                      </Show>
-                    </button>
-                    <button
-                      class="isla-ctrl-btn"
-                      aria-label="Next"
-                      onClick={() => void sendMedia({ action: "next" })}
-                    >
-                      <NextIcon />
-                    </button>
-                    <button
-                      class="isla-ctrl-btn isla-airplay-btn"
-                      aria-label="Audio Output"
-                      title={bluetooth()?.device_name ?? "Audio Output"}
-                      onClick={() => {
-                        if (bluetooth()?.connected) {
-                          setExpandedTarget("connected");
-                        } else {
-                          setExpandedTarget("none");
-                        }
-                      }}
-                    >
-                      <AirPlayIcon />
-                    </button>
+                  <div
+                    class="isla-playdeck-icon-ring"
+                    title="Collapse"
+                    onClick={() => setExpandedTarget("none")}
+                  >
+                    <AudioWaveform playing={activeDeckMedia().is_playing} />
                   </div>
                 </div>
-              )}
+
+                <div class="isla-playdeck-progress">
+                  <span class="isla-time">
+                    {hasRealMedia() ? formatElapsed(localPosition()) : "0:00"}
+                  </span>
+                  <div class="isla-scrub-hit" onClick={handleSeek} title="Seek">
+                    <div class="isla-scrub-track">
+                      <div
+                        class="isla-scrub-fill"
+                        style={{ width: `${progressPercent()}%` }}
+                      />
+                    </div>
+                  </div>
+                  <span class="isla-time is-end">
+                    {hasRealMedia()
+                      ? formatRemaining(localPosition(), activeDeckMedia().duration_secs)
+                      : "-0:00"}
+                  </span>
+                </div>
+
+                <div class="isla-playdeck-controls">
+                  <button
+                    class="isla-ctrl-btn"
+                    aria-label="Previous"
+                    disabled={!hasRealMedia()}
+                    onClick={() => void sendMedia({ action: "previous" })}
+                  >
+                    <PrevIcon />
+                  </button>
+                  <button
+                    class="isla-ctrl-btn"
+                    aria-label={activeDeckMedia().is_playing ? "Pause" : "Play"}
+                    disabled={!hasRealMedia()}
+                    onClick={() => void sendMedia({ action: "toggle_play_pause" })}
+                  >
+                    <Show when={activeDeckMedia().is_playing} fallback={<PlayIcon />}>
+                      <PauseIcon />
+                    </Show>
+                  </button>
+                  <button
+                    class="isla-ctrl-btn"
+                    aria-label="Next"
+                    disabled={!hasRealMedia()}
+                    onClick={() => void sendMedia({ action: "next" })}
+                  >
+                    <NextIcon />
+                  </button>
+                  <button
+                    class="isla-ctrl-btn isla-airplay-btn"
+                    aria-label="Audio Output"
+                    title={bluetooth()?.device_name ?? "Close"}
+                    onClick={() => {
+                      if (bluetooth()?.connected) {
+                        setExpandedTarget("connected");
+                      } else {
+                        setExpandedTarget("none");
+                      }
+                    }}
+                  >
+                    <AirPlayIcon />
+                  </button>
+                </div>
+              </div>
             </Show>
 
             {/* Expanded Bluetooth Banner: Connected */}
