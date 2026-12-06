@@ -1,11 +1,12 @@
 //! Native Windows System HUD & Clipboard bridge (<0.1ms per poll, zero external processes):
 //! - Master Audio Volume & Mute (`IAudioEndpointVolume`)
 //! - Internal Display Brightness (`\\.\LCD` `IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS`)
-//! - Privacy-safe Clipboard Copy detector (`GetClipboardSequenceNumber`)
+//! - Clipboard Copy detector & format-aware preview (`Text` vs italic *Hình ảnh* / *Tệp tin*)
 
 use core::ffi::c_void;
+use std::time::Duration;
 use windows::core::w;
-use windows::Win32::Foundation::{CloseHandle, BOOL};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HGLOBAL};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::Storage::FileSystem::{
@@ -15,14 +16,25 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
-use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+    OpenClipboard,
+};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::IO::DeviceIoControl;
 
-use crate::{OsBridgeError, SystemAudioBrightnessSnapshot};
+use crate::{ClipboardPreview, OsBridgeError, SystemAudioBrightnessSnapshot};
 
 const IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS: u32 = 0x0023_0498;
 const IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS: u32 = 0x0023_049C;
 const DISPLAYPOLICY_BOTH: u8 = 3;
+
+const CF_BITMAP: u32 = 2;
+const CF_DIB: u32 = 8;
+const CF_WAVE: u32 = 12;
+const CF_UNICODETEXT: u32 = 13;
+const CF_HDROP: u32 = 15;
+const CF_DIBV5: u32 = 17;
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
@@ -32,7 +44,6 @@ struct DisplayBrightness {
     uc_dc_brightness: u8,
 }
 
-/// Polls live Master Volume (0..=100), Mute state, and Display Brightness (0..=100).
 pub fn poll_audio_and_brightness() -> SystemAudioBrightnessSnapshot {
     let (volume_percent, muted) = read_master_volume_and_mute().unwrap_or((0, false));
     let brightness_percent = read_lcd_brightness();
@@ -44,12 +55,113 @@ pub fn poll_audio_and_brightness() -> SystemAudioBrightnessSnapshot {
     }
 }
 
-/// Returns the monotonic Win32 clipboard sequence counter (`0.001ms`, never locks clipboard).
 pub fn read_clipboard_sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
-/// Sets Windows Master Volume (`0..=100`).
+/// Inspects the current clipboard content right after a copy event:
+/// - Plain text -> returns trimmed single-line text (truncated cleanly with `...` if long), `is_italic_kind = false`.
+/// - Copied files (`CF_HDROP`) -> `"Tệp tin"`, `is_italic_kind = true`.
+/// - Copied image (`CF_BITMAP` / `CF_DIB` / `CF_DIBV5`) -> `"Hình ảnh"`, `is_italic_kind = true`.
+/// - Audio / other formats -> `"Âm thanh"` / `"Dữ liệu"`, `is_italic_kind = true`.
+pub fn inspect_clipboard_preview() -> ClipboardPreview {
+    unsafe {
+        // Retry briefly in case the source application still holds the clipboard lock
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(None).is_ok() {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        if !opened {
+            return ClipboardPreview {
+                preview: "Tệp tin".to_string(),
+                is_italic_kind: true,
+            };
+        }
+
+        let result = if IsClipboardFormatAvailable(CF_HDROP).is_ok() {
+            ClipboardPreview {
+                preview: "Tệp tin".to_string(),
+                is_italic_kind: true,
+            }
+        } else if IsClipboardFormatAvailable(CF_DIB).is_ok()
+            || IsClipboardFormatAvailable(CF_DIBV5).is_ok()
+            || IsClipboardFormatAvailable(CF_BITMAP).is_ok()
+        {
+            ClipboardPreview {
+                preview: "Hình ảnh".to_string(),
+                is_italic_kind: true,
+            }
+        } else if IsClipboardFormatAvailable(CF_WAVE).is_ok() {
+            ClipboardPreview {
+                preview: "Âm thanh".to_string(),
+                is_italic_kind: true,
+            }
+        } else if IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok() {
+            match read_unicode_clipboard_snippet(26) {
+                Some(text) if !text.is_empty() => ClipboardPreview {
+                    preview: text,
+                    is_italic_kind: false,
+                },
+                _ => ClipboardPreview {
+                    preview: "Văn bản trống".to_string(),
+                    is_italic_kind: true,
+                },
+            }
+        } else {
+            ClipboardPreview {
+                preview: "Dữ liệu".to_string(),
+                is_italic_kind: true,
+            }
+        };
+
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+unsafe fn read_unicode_clipboard_snippet(max_chars: usize) -> Option<String> {
+    let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+    if handle.0.is_null() {
+        return None;
+    }
+    let hglobal = HGLOBAL(handle.0);
+    let max_bytes = GlobalSize(hglobal);
+    if max_bytes < 2 {
+        return None;
+    }
+
+    let ptr = GlobalLock(hglobal) as *const u16;
+    if ptr.is_null() {
+        return None;
+    }
+
+    // Read at most 200 UTF-16 code units so large clipboard texts cost zero memory
+    let cap_units = (max_bytes / 2).min(200);
+    let slice = std::slice::from_raw_parts(ptr, cap_units);
+    let end = slice.iter().position(|&c| c == 0).unwrap_or(cap_units);
+    let raw = String::from_utf16_lossy(&slice[..end]);
+    let _ = GlobalUnlock(hglobal);
+
+    // Collapse newlines/tabs/multiple spaces into clean single-line preview
+    let normalized: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return None;
+    }
+
+    let char_count = normalized.chars().count();
+    if char_count > max_chars {
+        let head: String = normalized.chars().take(max_chars).collect();
+        Some(format!("{}...", head.trim_end()))
+    } else {
+        Some(normalized)
+    }
+}
+
 pub fn set_master_volume(percent: u8) -> Result<(), OsBridgeError> {
     let clamped = (percent.min(100) as f32) / 100.0;
     unsafe {
@@ -60,7 +172,6 @@ pub fn set_master_volume(percent: u8) -> Result<(), OsBridgeError> {
     }
 }
 
-/// Sets Windows Master Mute (`true` = SilentMode ON, `false` = SilentMode OFF).
 pub fn set_master_mute(muted: bool) -> Result<(), OsBridgeError> {
     unsafe {
         let ep = open_endpoint_volume()
@@ -70,7 +181,6 @@ pub fn set_master_mute(muted: bool) -> Result<(), OsBridgeError> {
     }
 }
 
-/// Sets laptop panel brightness (`0..=100`) via `\\.\LCD`.
 pub fn set_lcd_brightness(percent: u8) -> Result<(), OsBridgeError> {
     let level = percent.min(100);
     unsafe {

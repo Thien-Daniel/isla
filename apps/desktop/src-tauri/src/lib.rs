@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
-    configure_notch_overlay_hwnd, poll_audio_and_brightness, poll_live_os_state,
-    read_clipboard_sequence, send_media_command, set_lcd_brightness, set_master_mute,
-    set_master_volume, tick_overlay_cursor, LiveOsSnapshot, MediaControlCommand, NotchHitBounds,
-    SystemHudEvent,
+    configure_notch_overlay_hwnd, inspect_clipboard_preview, poll_audio_and_brightness,
+    poll_live_os_state, read_clipboard_sequence, send_media_command, set_lcd_brightness,
+    set_master_mute, set_master_volume, tick_overlay_cursor, LiveOsSnapshot, MediaControlCommand,
+    NotchHitBounds, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -19,7 +19,6 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-/// Supported built-in Apple-inspired mini-apps.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MiniAppId {
@@ -40,17 +39,6 @@ impl MiniAppId {
             Self::Calculator => "mini-calculator",
             Self::Weather => "mini-weather",
             Self::Settings => "mini-settings",
-        }
-    }
-
-    fn route_hash(self) -> &'static str {
-        match self {
-            Self::Calendar => "/#app/calendar",
-            Self::Notes => "/#app/notes",
-            Self::Reminders => "/#app/reminders",
-            Self::Calculator => "/#app/calculator",
-            Self::Weather => "/#app/weather",
-            Self::Settings => "/#app/settings",
         }
     }
 
@@ -106,24 +94,45 @@ fn get_live_state(state: State<'_, IslaAppState>) -> Result<LiveOsSnapshot, Stri
     Ok(live.clone())
 }
 
+/// Runs SMTC media control on a dedicated MTA blocking worker thread (never on the STA UI thread!).
 #[tauri::command]
-fn media_command(cmd: MediaControlCommand) -> Result<(), String> {
-    send_media_command(cmd).map_err(|e| e.to_string())
+async fn media_command(app: AppHandle, cmd: MediaControlCommand) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = send_media_command(cmd).map_err(|e| e.to_string());
+        // Refresh media state right after command so Play/Pause & track skip reflect immediately
+        std::thread::sleep(Duration::from_millis(120));
+        let updated = poll_live_os_state();
+        if let Ok(mut guard) = app.state::<IslaAppState>().live_os.lock() {
+            *guard = updated.clone();
+        }
+        let _ = app.emit("isla://live-state", &updated);
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn set_system_volume(percent: u8) -> Result<(), String> {
-    set_master_volume(percent).map_err(|e| e.to_string())
+async fn set_system_volume(percent: u8) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_master_volume(percent).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn set_system_mute(muted: bool) -> Result<(), String> {
-    set_master_mute(muted).map_err(|e| e.to_string())
+async fn set_system_mute(muted: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_master_mute(muted).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn set_system_brightness(percent: u8) -> Result<(), String> {
-    set_lcd_brightness(percent).map_err(|e| e.to_string())
+async fn set_system_brightness(percent: u8) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_lcd_brightness(percent).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -137,22 +146,27 @@ fn update_notch_bounds(
     Ok(())
 }
 
+/// IMPORTANT: `async fn` prevents WebView2 creation deadlock on Windows main STA thread!
+/// Uses `index.html` + window label routing (`mini-*`) to avoid URL `#` percent-encoding 404s.
 #[tauri::command]
-fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
+async fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
     let label = id.window_label();
     if let Some(existing) = app.get_webview_window(label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
         existing.set_focus().map_err(|e| e.to_string())?;
         return Ok(());
     }
 
     let (width, height) = id.default_size();
-    WebviewWindowBuilder::new(&app, label, WebviewUrl::App(id.route_hash().into()))
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
         .title(id.title())
         .inner_size(width, height)
         .decorations(false)
         .transparent(true)
         .shadow(false)
         .center()
+        .focused(true)
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -226,7 +240,6 @@ pub fn run() {
         .setup(move |app| {
             let _ = app.global_shortcut().register(exit_shortcut);
 
-            // Position & cloak Notch from Win+Tab BEFORE showing
             let raw_hwnd = setup_notch_window(app.handle());
 
             // 1. 40Hz Win32 cursor hit-test & Win+D shield
@@ -267,7 +280,7 @@ pub fn run() {
                 })
                 .ok();
 
-            // 2. 12Hz System HUD (Volume, Mute, Brightness) & Clipboard Copy watcher
+            // 2. 12Hz System HUD (Volume, Mute, Brightness) & Format-Aware Clipboard Copy watcher
             let hud_handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("isla-hud-watcher".into())
@@ -307,8 +320,14 @@ pub fn run() {
 
                         let clip = read_clipboard_sequence();
                         if clip != 0 && prev_clip != 0 && clip != prev_clip {
-                            let _ = hud_handle
-                                .emit("isla://hud-event", SystemHudEvent::ClipboardCopied);
+                            let info = inspect_clipboard_preview();
+                            let _ = hud_handle.emit(
+                                "isla://hud-event",
+                                SystemHudEvent::ClipboardCopied {
+                                    preview: info.preview,
+                                    is_italic_kind: info.is_italic_kind,
+                                },
+                            );
                         }
                         prev_clip = clip;
                     }

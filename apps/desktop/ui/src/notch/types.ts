@@ -31,7 +31,7 @@ export type SystemHudEventPayload =
   | { kind: "volume"; level: number; muted: boolean }
   | { kind: "mute"; muted: boolean; level: number }
   | { kind: "brightness"; level: number }
-  | { kind: "clipboard_copied" };
+  | { kind: "clipboard_copied"; preview: string; is_italic_kind: boolean };
 
 export type NotchVisualState =
   | "squish"

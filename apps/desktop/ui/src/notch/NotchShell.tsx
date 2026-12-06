@@ -102,6 +102,9 @@ export function NotchShell() {
   const [volumePct, setVolumePct] = createSignal(80);
   const [brightnessPct, setBrightnessPct] = createSignal(80);
   const [isMuted, setIsMuted] = createSignal(false);
+  const [copyPreview, setCopyPreview] = createSignal("Nội dung sao chép");
+  const [copyIsItalic, setCopyIsItalic] = createSignal(false);
+  const [isScrubbing, setIsScrubbing] = createSignal(false);
 
   const [expandedTarget, setExpandedTarget] = createSignal<ExpandedOverlay>("none");
   // "Co lại rồi dãn ra" (Squish-then-Bloom) flags
@@ -293,7 +296,9 @@ export function NotchShell() {
 
   createEffect(() => {
     const m = media();
-    setLocalPosition(m ? m.position_secs : 0);
+    if (!isScrubbing()) {
+      setLocalPosition(m ? m.position_secs : 0);
+    }
   });
 
   onMount(() => {
@@ -368,7 +373,9 @@ export function NotchShell() {
         setBrightnessPct(ev.level);
         triggerSquishBloom("hud_brightness", 1900);
       } else if (ev.kind === "clipboard_copied") {
-        triggerSquishBloom("hud_copy", 1900);
+        setCopyPreview(ev.preview || "Tệp tin");
+        setCopyIsItalic(Boolean(ev.is_italic_kind));
+        triggerSquishBloom("hud_copy", 2100);
       }
     };
 
@@ -406,10 +413,7 @@ export function NotchShell() {
 
   async function sendMedia(cmd: MediaCommandPayload) {
     if (!media()) return;
-    if (IS_TAURI) {
-      await invoke("media_command", { cmd }).catch(() => {});
-      return;
-    }
+    // Optimistic immediate UI update for zero-latency feel
     setMedia((cur) => {
       if (!cur) return cur;
       if (cmd.action === "toggle_play_pause") return { ...cur, is_playing: !cur.is_playing };
@@ -417,8 +421,11 @@ export function NotchShell() {
         setLocalPosition(cmd.position_secs);
         return { ...cur, position_secs: cmd.position_secs };
       }
-      return { ...cur, position_secs: 0 };
+      return cur;
     });
+    if (IS_TAURI) {
+      await invoke("media_command", { cmd }).catch(() => {});
+    }
   }
 
   function handlePillClick() {
@@ -459,15 +466,41 @@ export function NotchShell() {
     }
   }
 
-  function handleSeek(e: MouseEvent) {
-    e.stopPropagation();
+  function computeSeekFromEvent(e: PointerEvent | MouseEvent, el: HTMLElement): number | null {
     const m = media();
-    if (!m || m.duration_secs <= 0) return;
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    if (!m || m.duration_secs <= 0) return null;
+    const rect = el.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const targetSecs = ratio * m.duration_secs;
-    setLocalPosition(targetSecs);
-    void sendMedia({ action: "seek", position_secs: targetSecs });
+    return ratio * m.duration_secs;
+  }
+
+  function handleScrubPointerDown(e: PointerEvent) {
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    const secs = computeSeekFromEvent(e, el);
+    if (secs === null) return;
+    setIsScrubbing(true);
+    setLocalPosition(secs);
+    el.setPointerCapture(e.pointerId);
+  }
+
+  function handleScrubPointerMove(e: PointerEvent) {
+    if (!isScrubbing()) return;
+    e.stopPropagation();
+    const secs = computeSeekFromEvent(e, e.currentTarget as HTMLElement);
+    if (secs !== null) setLocalPosition(secs);
+  }
+
+  function handleScrubPointerUp(e: PointerEvent) {
+    if (!isScrubbing()) return;
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    if (el.hasPointerCapture(e.pointerId)) {
+      el.releasePointerCapture(e.pointerId);
+    }
+    const secs = computeSeekFromEvent(e, el) ?? localPosition();
+    setIsScrubbing(false);
+    void sendMedia({ action: "seek", position_secs: secs });
   }
 
   function handleVolumeSliderClick(e: MouseEvent) {
@@ -652,13 +685,17 @@ export function NotchShell() {
               </div>
             </Show>
 
-            {/* 1:1 Clipboard Copy Toast */}
+            {/* 1:1 Clipboard Copy Toast (Real text with ellipsis, or italic Image/File!) */}
             <Show when={visualState() === "hud_copy"}>
               <div class="isla-hud-copy-card">
                 <div class="isla-hud-copy-left">
                   <ClipboardLayersIcon />
                   <div class="isla-hud-copy-meta">
-                    <span class="isla-hud-copy-title">Nội dung sao chép</span>
+                    <span
+                      class={`isla-hud-copy-title ${copyIsItalic() ? "is-italic" : ""}`}
+                    >
+                      {copyPreview()}
+                    </span>
                     <span class="isla-hud-copy-sub">Đã sao chép</span>
                   </div>
                 </div>
@@ -763,7 +800,15 @@ export function NotchShell() {
                   <span class="isla-time">
                     {hasRealMedia() ? formatElapsed(localPosition()) : "0:00"}
                   </span>
-                  <div class="isla-scrub-hit" onClick={handleSeek} title="Seek">
+                  <div
+                    class="isla-scrub-hit"
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={handleScrubPointerDown}
+                    onPointerMove={handleScrubPointerMove}
+                    onPointerUp={handleScrubPointerUp}
+                    onPointerCancel={handleScrubPointerUp}
+                    title="Click or drag to seek"
+                  >
                     <div class="isla-scrub-track">
                       <div
                         class="isla-scrub-fill"

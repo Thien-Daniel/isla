@@ -452,18 +452,32 @@
   display: flex;
   align-items: center;
   gap: 13px;
+  min-width: 0;
+  flex: 1;
+  padding-right: 10px;
 }
 
 .isla-hud-copy-meta {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-width: 0;
+  flex: 1;
 }
 
 .isla-hud-copy-title {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.isla-hud-copy-title.is-italic {
+  font-style: italic;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
 }
 
 .isla-hud-copy-sub {

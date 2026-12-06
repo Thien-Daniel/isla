@@ -130,12 +130,21 @@ pub struct PrivacyIndicator {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardPreview {
+    pub preview: String,
+    pub is_italic_kind: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SystemHudEvent {
     Volume { level: u8, muted: bool },
     Mute { muted: bool, level: u8 },
     Brightness { level: u8 },
-    ClipboardCopied,
+    ClipboardCopied {
+        preview: String,
+        is_italic_kind: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +238,20 @@ pub fn read_clipboard_sequence() -> u32 {
     #[cfg(not(windows))]
     {
         0
+    }
+}
+
+pub fn inspect_clipboard_preview() -> ClipboardPreview {
+    #[cfg(windows)]
+    {
+        windows_hud::inspect_clipboard_preview()
+    }
+    #[cfg(not(windows))]
+    {
+        ClipboardPreview {
+            preview: "Clipboard".to_string(),
+            is_italic_kind: true,
+        }
     }
 }
 
