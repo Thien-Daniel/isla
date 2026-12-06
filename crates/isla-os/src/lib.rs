@@ -41,6 +41,15 @@ pub enum SystemHudEvent {
     Brightness { level: u8 },
     Microphone { active: bool, app_name: Option<String> },
     Battery { percent: u8, charging: bool },
+    /// Any Bluetooth earbuds/headphones rendered with an AirPods-style Notch popup.
+    BluetoothAudio {
+        device_name: String,
+        connected: bool,
+        battery_percent: Option<u8>,
+        left_percent: Option<u8>,
+        right_percent: Option<u8>,
+        case_percent: Option<u8>,
+    },
 }
 
 /// Global shortcut descriptor.

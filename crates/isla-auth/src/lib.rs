@@ -76,9 +76,35 @@ pub struct SecretTokenBundle {
     pub expires_at: DateTime<Utc>,
 }
 
+/// Supported BYO-AI (Bring Your Own API Key) providers accessible from the iSla Notch.
+/// API keys are stored strictly in the OS credential vault, never in plaintext config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiProviderKind {
+    Gemini,
+    OpenAi,
+    Anthropic,
+    /// Local Ollama / LM Studio / custom OpenAI-compatible endpoint.
+    CustomOpenAiCompatible,
+}
+
+/// Non-secret metadata for a user-configured AI provider (the API key lives in `TokenVault`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiProviderProfile {
+    pub id: String,
+    pub provider: AiProviderKind,
+    pub display_name: String,
+    pub model: String,
+    pub base_url: Option<String>,
+    pub has_api_key_stored: bool,
+}
+
 /// Trait abstracting secure OS-level secret storage (implemented via `keyring` in Phase 3).
 pub trait TokenVault: Send + Sync {
     fn save_tokens(&self, account_key: &str, bundle: &SecretTokenBundle) -> Result<(), AuthError>;
     fn load_tokens(&self, account_key: &str) -> Result<Option<SecretTokenBundle>, AuthError>;
     fn delete_tokens(&self, account_key: &str) -> Result<(), AuthError>;
+    fn save_api_key(&self, secret_key: &str, api_key: &str) -> Result<(), AuthError>;
+    fn load_api_key(&self, secret_key: &str) -> Result<Option<String>, AuthError>;
+    fn delete_api_key(&self, secret_key: &str) -> Result<(), AuthError>;
 }
