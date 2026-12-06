@@ -219,14 +219,21 @@ export function NotchShell() {
   }
 
   /**
-   * "Co lại rồi dãn ra" (Squish -> Bloom -> Hold -> Auto-Collapse)
-   * Used for Volume, Brightness, SilentMode (Mute/Unmute), Clipboard Copy, & App Launcher!
+   * "Co lại rồi dãn ra" (Squish -> Bloom -> Hold -> Auto-Collapse) with smart cross-switching:
+   * Because Volume, Brightness, and SilentMode share the exact same 356x74 capsule geometry,
+   * switching between them while already open cross-fades directly in place without collapsing!
    */
   function triggerSquishBloom(target: ExpandedOverlay, autoDismissMs?: number) {
     window.clearTimeout(hudDismissTimer);
 
-    // If the exact same HUD is ALREADY open (e.g. holding Vol+ key), keep it open smoothly without re-squishing!
-    if (expandedTarget() === target && !squishing()) {
+    const sameSizeHudGroup =
+      (target === "hud_volume" || target === "hud_brightness" || target === "hud_silent") &&
+      (expandedTarget() === "hud_volume" ||
+        expandedTarget() === "hud_brightness" ||
+        expandedTarget() === "hud_silent");
+
+    if ((expandedTarget() === target || sameSizeHudGroup) && !squishing() && !collapsingStage1()) {
+      setExpandedTarget(target);
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
@@ -242,13 +249,13 @@ export function NotchShell() {
     squishTimer = window.setTimeout(() => {
       setSquishing(false);
       setBlooming(true);
-      bloomTimer = window.setTimeout(() => setBlooming(false), 390);
-    }, 115);
+      bloomTimer = window.setTimeout(() => setBlooming(false), 400);
+    }, 120);
 
     if (autoDismissMs) {
       hudDismissTimer = window.setTimeout(() => {
         if (expandedTarget() === target) collapseExpanded();
-      }, autoDismissMs + 115);
+      }, autoDismissMs + 120);
     }
   }
 

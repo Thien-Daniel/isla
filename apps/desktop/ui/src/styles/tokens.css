@@ -66,14 +66,15 @@
   --notch-connected-h: 80px;
   --notch-connected-r: 40px;
 
-  --spring-size: cubic-bezier(0.32, 1.18, 0.48, 1);
-  --spring-bloom: cubic-bezier(0.28, 1.32, 0.46, 1);
-  --spring-wings: cubic-bezier(0.28, 1.28, 0.46, 1);
-  --spring-jelly: cubic-bezier(0.34, 1.38, 0.52, 1);
-  --ease-squish: cubic-bezier(0.42, 0, 0.68, 1);
-  --ease-radius: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-collapse: cubic-bezier(0.4, 0, 0.2, 1);
-  --ease-fade: cubic-bezier(0.25, 0.8, 0.25, 1);
+  /* Smooth ease-in-out motion curves for expand ("bung ra") and collapse ("thu vào") */
+  --spring-size: cubic-bezier(0.42, 0, 0.2, 1);
+  --spring-bloom: cubic-bezier(0.38, 0, 0.22, 1.12);
+  --spring-wings: cubic-bezier(0.38, 0, 0.22, 1.12);
+  --spring-jelly: cubic-bezier(0.38, 0, 0.24, 1.18);
+  --ease-squish: cubic-bezier(0.45, 0, 0.55, 1);
+  --ease-radius: cubic-bezier(0.42, 0, 0.2, 1);
+  --ease-collapse: cubic-bezier(0.45, 0, 0.25, 1);
+  --ease-fade: cubic-bezier(0.42, 0, 0.58, 1);
 }
 
 *,

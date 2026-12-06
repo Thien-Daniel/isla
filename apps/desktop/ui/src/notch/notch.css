@@ -321,7 +321,7 @@
   align-items: center;
   gap: 16px;
   cursor: default;
-  animation: islaDelayedFade 220ms var(--ease-fade);
+  animation: islaPureFade 180ms var(--ease-fade);
 }
 
 .isla-hud-bar-hit {
@@ -371,7 +371,7 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaDelayedFade 220ms var(--ease-fade);
+  animation: islaPureFade 180ms var(--ease-fade);
 }
 
 .isla-hud-silent-left {
