@@ -6,6 +6,9 @@ import "./mini-apps.css";
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function MacTitlebar(props: { title: string }) {
+  onMount(() => {
+    document.title = props.title;
+  });
   function closeWin() {
     if (IS_TAURI) {
       void getCurrentWindow().close();

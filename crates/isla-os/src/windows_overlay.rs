@@ -1,15 +1,14 @@
 //! Clean-room Win32 overlay window manager for iSla's Dynamic Notch.
 //!
-//! Capabilities:
-//! 1. **Zero Window Footprint in `Win + Tab` (Task View), `Alt + Tab`, and Taskbar:**
-//!    - Window starts hidden (`visible: false` in `tauri.conf.json`).
-//!    - Before first `ShowWindow`, attaches an unmapped hidden owner window (`GWLP_HWNDPARENT`),
-//!      applies `WS_POPUP` + `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, sets `DWMWA_EXCLUDED_FROM_PEEK`,
-//!      and removes any shell tab via `ITaskbarList::DeleteTab`!
-//! 2. **`Win + D` (Show Desktop) Immunity:** Restores un-activated topmost visibility whenever
-//!    `WorkerW` / `Progman` rises to foreground.
-//! 3. **40Hz Physical `GetCursorPos` Hit-Testing:** Eliminates `WS_EX_TRANSPARENT` lockout and
-//!    emits outside-click events so expanded cards collapse naturally.
+//! Guarantees 100% invisibility in Windows `Win + Tab`, `Alt + Tab`, Taskbar, AND third-party
+//! desktop shells (such as WacOS Dock, Alt+Tab Switcher, and Mission Control):
+//! 1. Explicitly strips `WS_EX_APPWINDOW` (which Tauri/`tao` sets on borderless windows and
+//!    which otherwise overrides `WS_EX_TOOLWINDOW`!).
+//! 2. Enforces `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` + hidden `GWLP_HWNDPARENT` owner continuously.
+//! 3. Keeps the Win32 `HWND` window title strictly empty (`""`) so `EnumWindows` shell filters
+//!    treat it as an unnamed system HUD overlay rather than a user document window.
+//! 4. Invokes `ITaskbarList::DeleteTab` *after* `ShowWindow` (and again after WebView2 load) so
+//!    any `HSHELL_WINDOWCREATED` shell registration is immediately Purged.
 
 use core::ffi::c_void;
 use std::mem::size_of;
@@ -26,10 +25,11 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, IsIconic, IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_LAYERED,
+    CreateWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, IsIconic, IsWindowVisible,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
+    GWL_STYLE, GW_OWNER, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
@@ -43,7 +43,7 @@ unsafe fn get_or_create_hidden_owner() -> isize {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             w!("STATIC"),
-            w!("iSlaHiddenOwner"),
+            w!(""),
             WS_POPUP,
             0,
             0,
@@ -59,23 +59,61 @@ unsafe fn get_or_create_hidden_owner() -> isize {
     })
 }
 
-/// Hides the Notch HWND completely from `Win + Tab` (Task View), `Alt + Tab`, and Taskbar,
-/// then reveals it cleanly without stealing focus.
+unsafe fn delete_shell_tab(hwnd: HWND) {
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    if let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_ALL) {
+        if taskbar.HrInit().is_ok() {
+            let _ = taskbar.DeleteTab(hwnd);
+        }
+    }
+}
+
+unsafe fn enforce_stealth_styles(hwnd: HWND, passthrough: bool) {
+    // 1. Keep hidden owner attached
+    let owner = get_or_create_hidden_owner();
+    if owner != 0 && GetWindow(hwnd, GW_OWNER).unwrap_or_default().0.is_null() {
+        let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
+    }
+
+    // 2. Keep window title strictly empty so Mission Control / Alt+Tab / Dock skip it
+    if GetWindowTextLengthW(hwnd) > 0 {
+        let _ = SetWindowTextW(hwnd, w!(""));
+    }
+
+    // 3. Enforce WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE and ALWAYS strip WS_EX_APPWINDOW!
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    let mut desired = (ex & !(WS_EX_APPWINDOW.0 as isize))
+        | (WS_EX_TOOLWINDOW.0 as isize)
+        | (WS_EX_NOACTIVATE.0 as isize)
+        | (WS_EX_TOPMOST.0 as isize)
+        | (WS_EX_LAYERED.0 as isize);
+
+    if passthrough {
+        desired |= WS_EX_TRANSPARENT.0 as isize;
+    } else {
+        desired &= !(WS_EX_TRANSPARENT.0 as isize);
+    }
+
+    if desired != ex {
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+    }
+}
+
+/// Configures the Notch HWND and purges any Taskbar / Task View / WacOS Dock registration.
 pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
     if raw_hwnd == 0 {
         return;
     }
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let hwnd = HWND(raw_hwnd as *mut c_void);
 
-        // 1. Assign hidden unmapped owner BEFORE first show -> hides from Win+Tab Task View!
         let owner = get_or_create_hidden_owner();
         if owner != 0 {
             let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
         }
 
-        // 2. Strip standard frame/caption/minimize styles so DWM treats it as pure overlay popup
+        let _ = SetWindowTextW(hwnd, w!(""));
+
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         let strip_mask = (WS_CAPTION.0
             | WS_THICKFRAME.0
@@ -85,17 +123,8 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
         let clean_style = (style & !strip_mask) | (WS_POPUP.0 as isize);
         let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, clean_style);
 
-        // 3. Apply non-activating toolwindow extended styles
-        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let desired_ex = ex_style
-            | (WS_EX_TOOLWINDOW.0 as isize)
-            | (WS_EX_NOACTIVATE.0 as isize)
-            | (WS_EX_TOPMOST.0 as isize)
-            | (WS_EX_LAYERED.0 as isize)
-            | (WS_EX_TRANSPARENT.0 as isize);
-        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
+        enforce_stealth_styles(hwnd, true);
 
-        // 4. Exclude from Aero Peek / DWM transitions & explicitly delete from Shell Taskbar/TaskView
         let flag_true: u32 = 1;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -110,13 +139,7 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
             size_of::<u32>() as u32,
         );
 
-        if let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_ALL) {
-            if taskbar.HrInit().is_ok() {
-                let _ = taskbar.DeleteTab(hwnd);
-            }
-        }
-
-        // 5. Reveal window now that toolwindow + owner metadata are locked in!
+        // Reveal without activation, THEN immediately purge the shell tab created by ShowWindow!
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(
             hwnd,
@@ -127,11 +150,11 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
         );
+        enforce_stealth_styles(hwnd, true);
+        delete_shell_tab(hwnd);
     }
 }
 
-/// Evaluates physical cursor position, shields against `Win + D` Show Desktop hiding,
-/// updates `WS_EX_TRANSPARENT`, and reports outside mouse clicks.
 pub fn tick_overlay_cursor(
     raw_hwnd: isize,
     bounds: NotchHitBounds,
@@ -151,8 +174,15 @@ pub fn tick_overlay_cursor(
         let hwnd = HWND(raw_hwnd as *mut c_void);
         *tick_counter = tick_counter.wrapping_add(1);
 
+        // Re-purge shell tab shortly after WebView2 finishes loading (ticks 15 and 60)
+        if *tick_counter == 15 || *tick_counter == 60 {
+            enforce_stealth_styles(hwnd, currently_passthrough);
+            delete_shell_tab(hwnd);
+        }
+
         if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            enforce_stealth_styles(hwnd, currently_passthrough);
             let _ = SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -162,7 +192,9 @@ pub fn tick_overlay_cursor(
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
+            delete_shell_tab(hwnd);
         } else if is_desktop_shell_foreground() || (*tick_counter % 12 == 0) {
+            enforce_stealth_styles(hwnd, currently_passthrough);
             let _ = SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -200,13 +232,7 @@ pub fn tick_overlay_cursor(
 
         let want_passthrough = !inside;
         if want_passthrough != currently_passthrough {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let next_ex = if want_passthrough {
-                ex | (WS_EX_TRANSPARENT.0 as isize)
-            } else {
-                ex & !(WS_EX_TRANSPARENT.0 as isize)
-            };
-            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+            enforce_stealth_styles(hwnd, want_passthrough);
         }
 
         let left_down = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
