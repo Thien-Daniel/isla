@@ -30,10 +30,12 @@ export interface LiveOsSnapshot {
 export type NotchVisualState =
   | "normal"
   | "privacy"
+  | "privacy_alert"
   | "playing"
   | "playdeck"
   | "connect"
   | "connected"
+  | "connected_right"
   | "during_playback";
 
 export type MediaCommandPayload =

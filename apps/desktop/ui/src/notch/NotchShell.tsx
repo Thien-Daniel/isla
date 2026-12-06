@@ -5,7 +5,10 @@ import {
   AirPlayIcon,
   AudioWaveform,
   BatteryRing,
+  CameraSensorIcon,
   EarbudsIcon,
+  LocationSensorIcon,
+  MicSensorIcon,
   NextIcon,
   PauseIcon,
   PlayIcon,
@@ -56,6 +59,8 @@ const DEV_DEMO_BLUETOOTH: BluetoothAudioSnapshot = {
   battery_percent: 90,
 };
 
+type ExpandedOverlay = "none" | "playdeck" | "connected" | "connected_right" | "privacy_alert";
+
 export function NotchShell() {
   const [media, setMedia] = createSignal<MediaSessionSnapshot | null>(
     IS_TAURI ? null : DEV_DEMO_MEDIA
@@ -69,8 +74,7 @@ export function NotchShell() {
     location: false,
   });
 
-  const [expandedTarget, setExpandedTarget] = createSignal<"none" | "playdeck" | "connected">("none");
-  // Two-stage collapse: Stage 1 shrinks into `Normal` center capsule (210ms), Stage 2 stretches wings outward!
+  const [expandedTarget, setExpandedTarget] = createSignal<ExpandedOverlay>("none");
   const [collapsingStage1, setCollapsingStage1] = createSignal(false);
   const [stretchingWings, setStretchingWings] = createSignal(false);
   const [hovered, setHovered] = createSignal(false);
@@ -79,15 +83,27 @@ export function NotchShell() {
 
   let clusterRef: HTMLDivElement | undefined;
   let btToastTimer: number | undefined;
+  let privacyToastTimer: number | undefined;
   let collapseTimer1: number | undefined;
   let collapseTimer2: number | undefined;
   let gooOffTimer: number | undefined;
   let boundsRafId = 0;
+
   let lastBtDeviceKey = "";
+  let prevPrivacy: PrivacyDotsSnapshot = { camera: false, microphone: false, location: false };
 
   const hasAnyPrivacy = createMemo(() => {
     const p = privacy();
     return p.camera || p.microphone || p.location;
+  });
+
+  const privacyLabel = createMemo(() => {
+    const p = privacy();
+    if (p.camera && p.microphone) return "Camera & Microphone";
+    if (p.camera) return "Camera";
+    if (p.microphone) return "Microphone";
+    if (p.location) return "Location";
+    return "Privacy";
   });
 
   const underlyingCompactState = createMemo<NotchVisualState>(() => {
@@ -105,19 +121,29 @@ export function NotchShell() {
     const expanded = expandedTarget();
     if (expanded === "playdeck") return "playdeck";
     if (expanded === "connected" && bluetooth()?.connected) return "connected";
+    if (expanded === "connected_right" && bluetooth()?.connected) return "connected_right";
+    if (expanded === "privacy_alert" && hasAnyPrivacy()) return "privacy_alert";
     return underlyingCompactState();
   });
 
   /**
-   * Collapses an expanded card (`Playdeck` or `Connected`):
-   * If a compact activity (`Playing`, `Connect`, `During Playback`, `Privacy`) is active underneath,
-   * first shrinks cleanly into `Normal` (210ms), then stretches both wings outward (360ms) to reveal
-   * the album banner on the left and waveform / battery / privacy dots on the right!
+   * Collapses expanded cards cleanly:
+   * - `connected_right` shrinks directly back into the RIGHT earbuds bubble (`during_playback`)!
+   * - Center-origin cards (`playdeck`, `connected`, `privacy_alert`) shrink into `Normal` first
+   *   (205ms), then stretch both wings outward horizontally (350ms) to reveal compact badges!
    */
   function collapseExpanded() {
-    if (expandedTarget() === "none") return;
+    const current = expandedTarget();
+    if (current === "none") return;
+
     window.clearTimeout(collapseTimer1);
     window.clearTimeout(collapseTimer2);
+
+    // Right-origin Bluetooth banner collapses straight back into the right-hand earbuds bubble!
+    if (current === "connected_right" && media() && bluetooth()?.connected) {
+      setExpandedTarget("none");
+      return;
+    }
 
     const targetAfter = underlyingCompactState();
     setExpandedTarget("none");
@@ -130,12 +156,12 @@ export function NotchShell() {
         setStretchingWings(true);
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
-        }, 380);
-      }, 210);
+        }, 360);
+      }, 205);
     }
   }
 
-  function openExpanded(target: "playdeck" | "connected") {
+  function openExpanded(target: ExpandedOverlay) {
     window.clearTimeout(collapseTimer1);
     window.clearTimeout(collapseTimer2);
     setCollapsingStage1(false);
@@ -143,11 +169,16 @@ export function NotchShell() {
     setExpandedTarget(target);
   }
 
-  // Enable liquid SVG gooey filter ONLY during dual-bubble Jelly Split & its morph transitions
+  /** Opens Bluetooth `Connected`: from RIGHT bubble if a song is active, or from CENTER if idle. */
+  function openBluetoothBanner() {
+    openExpanded(media() ? "connected_right" : "connected");
+  }
+
+  // Enable liquid SVG gooey filter during dual-bubble Jelly Split & right-bubble morphs
   createEffect(() => {
     const state = visualState();
     window.clearTimeout(gooOffTimer);
-    if (state === "during_playback") {
+    if (state === "during_playback" || state === "connected_right") {
       setUseGoo(true);
     } else if (useGoo()) {
       gooOffTimer = window.setTimeout(() => setUseGoo(false), 520);
@@ -202,22 +233,52 @@ export function NotchShell() {
 
     const applySnapshot = (snap: LiveOsSnapshot) => {
       setMedia(snap.media);
-      setPrivacy(snap.privacy ?? { camera: false, microphone: false, location: false });
 
+      // 1. Check for newly activated Privacy sensor (Mic / Camera / Location) -> pop `privacy_alert`!
+      const nextPriv = snap.privacy ?? { camera: false, microphone: false, location: false };
+      const newlyActivatedSensor =
+        (nextPriv.camera && !prevPrivacy.camera) ||
+        (nextPriv.microphone && !prevPrivacy.microphone) ||
+        (nextPriv.location && !prevPrivacy.location);
+      prevPrivacy = nextPriv;
+      setPrivacy(nextPriv);
+
+      if (newlyActivatedSensor && expandedTarget() !== "playdeck") {
+        openExpanded("privacy_alert");
+        window.clearTimeout(privacyToastTimer);
+        privacyToastTimer = window.setTimeout(() => {
+          if (expandedTarget() === "privacy_alert") {
+            collapseExpanded();
+          }
+        }, 2600);
+      } else if (
+        !nextPriv.camera &&
+        !nextPriv.microphone &&
+        !nextPriv.location &&
+        expandedTarget() === "privacy_alert"
+      ) {
+        setExpandedTarget("none");
+      }
+
+      // 2. Check for newly connected Bluetooth earbuds -> pop `connected` (center) or `connected_right` (right)!
       const bt = snap.bluetooth;
       const nowKey = bt?.connected ? bt.device_name : "";
       setBluetooth(bt);
 
-      // Pop open "Connected — <Device Name>" banner for 3.6s whenever a Bluetooth audio device connects!
       if (nowKey && nowKey !== lastBtDeviceKey) {
-        openExpanded("connected");
+        const mode: ExpandedOverlay = snap.media ? "connected_right" : "connected";
+        openExpanded(mode);
         window.clearTimeout(btToastTimer);
         btToastTimer = window.setTimeout(() => {
-          if (expandedTarget() === "connected") {
+          const cur = expandedTarget();
+          if (cur === "connected" || cur === "connected_right") {
             collapseExpanded();
           }
         }, 3600);
-      } else if (!nowKey && expandedTarget() === "connected") {
+      } else if (
+        !nowKey &&
+        (expandedTarget() === "connected" || expandedTarget() === "connected_right")
+      ) {
         setExpandedTarget("none");
       }
       lastBtDeviceKey = nowKey;
@@ -242,6 +303,7 @@ export function NotchShell() {
 
     onCleanup(() => {
       window.clearTimeout(btToastTimer);
+      window.clearTimeout(privacyToastTimer);
       window.clearTimeout(collapseTimer1);
       window.clearTimeout(collapseTimer2);
       window.clearTimeout(gooOffTimer);
@@ -275,13 +337,12 @@ export function NotchShell() {
 
   function handlePillClick() {
     const state = visualState();
-    if (
-      state === "normal" ||
-      state === "privacy" ||
-      state === "playing" ||
-      state === "during_playback"
-    ) {
+    if (state === "normal" || state === "playing" || state === "during_playback") {
       openExpanded("playdeck");
+    } else if (state === "privacy") {
+      openExpanded("privacy_alert");
+    } else if (state === "privacy_alert") {
+      collapseExpanded();
     } else if (state === "connect") {
       openExpanded("connected");
     } else if (state === "connected") {
@@ -291,8 +352,11 @@ export function NotchShell() {
 
   function handleBubbleClick(e: MouseEvent) {
     e.stopPropagation();
-    if (bluetooth()?.connected) {
-      openExpanded("connected");
+    const state = visualState();
+    if (state === "connected_right") {
+      collapseExpanded();
+    } else if (bluetooth()?.connected) {
+      openBluetoothBanner();
     }
   }
 
@@ -363,7 +427,7 @@ export function NotchShell() {
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
-        {/* Layer 1: Obsidian Capsule & Jelly Silhouette */}
+        {/* Layer 1: Obsidian Capsule & Right Bubble Silhouette */}
         <div class="isla-jelly-backdrop" aria-hidden="true">
           <div class="isla-pill-shape" />
           <div class="isla-bubble-shape" />
@@ -378,10 +442,38 @@ export function NotchShell() {
             aria-label="iSla Dynamic Notch"
             onClick={handlePillClick}
           >
-            {/* Privacy-Only Mode (Camera Green / Mic Orange / Location Blue dots!) */}
+            {/* Compact Privacy-Only Pill */}
             <Show when={visualState() === "privacy"}>
               <div class="isla-privacy-only-row">
                 <PrivacyDots privacy={privacy()} />
+              </div>
+            </Show>
+
+            {/* Expanded Privacy Alert Popup: Left = Sensor Icon + Label, Right = Colored Dot */}
+            <Show when={visualState() === "privacy_alert"}>
+              <div class="isla-privacy-alert">
+                <div class="isla-privacy-alert-left">
+                  <div class="isla-privacy-alert-icons">
+                    <Show when={privacy().camera}>
+                      <CameraSensorIcon />
+                    </Show>
+                    <Show when={privacy().microphone}>
+                      <MicSensorIcon />
+                    </Show>
+                    <Show
+                      when={
+                        privacy().location && !privacy().camera && !privacy().microphone
+                      }
+                    >
+                      <LocationSensorIcon />
+                    </Show>
+                  </div>
+                  <div class="isla-privacy-alert-meta">
+                    <span class="isla-privacy-alert-title">{privacyLabel()}</span>
+                    <span class="isla-privacy-alert-sub">In Use</span>
+                  </div>
+                </div>
+                <PrivacyDots privacy={privacy()} large />
               </div>
             </Show>
 
@@ -512,7 +604,7 @@ export function NotchShell() {
                     title={bluetooth()?.device_name ?? "Collapse"}
                     onClick={() => {
                       if (bluetooth()?.connected) {
-                        openExpanded("connected");
+                        openBluetoothBanner();
                       } else {
                         collapseExpanded();
                       }
@@ -524,7 +616,7 @@ export function NotchShell() {
               </div>
             </Show>
 
-            {/* Expanded Bluetooth Banner: Connected */}
+            {/* Center-Origin Bluetooth Connected (when NO song is playing) */}
             <Show when={visualState() === "connected" && bluetooth()}>
               {(bt) => (
                 <div class="isla-connected">
@@ -541,14 +633,32 @@ export function NotchShell() {
             </Show>
           </div>
 
-          {/* Detached Jelly Split Bubble (During Playback -> Earbuds) */}
-          <button
+          {/* Right Bubble: Compact Earbuds in `during_playback`, OR expands directly into `connected_right`! */}
+          <div
+            role="button"
+            tabIndex={0}
             class="isla-bubble-content"
             aria-label={bluetooth()?.device_name ?? "Bluetooth Earbuds"}
             onClick={handleBubbleClick}
           >
-            <EarbudsIcon size={20} />
-          </button>
+            <Show
+              when={visualState() === "connected_right" && bluetooth()}
+              fallback={<EarbudsIcon size={20} />}
+            >
+              {(bt) => (
+                <div class="isla-connected">
+                  <div class="isla-connected-left">
+                    <EarbudsIcon size={34} />
+                    <div class="isla-connected-meta">
+                      <span class="isla-connected-sub">Connected</span>
+                      <span class="isla-connected-name">{bt().device_name}</span>
+                    </div>
+                  </div>
+                  <BatteryRing percent={bt().battery_percent ?? 100} size="large" />
+                </div>
+              )}
+            </Show>
+          </div>
         </div>
       </div>
     </main>

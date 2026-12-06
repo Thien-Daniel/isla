@@ -1,5 +1,8 @@
 /*
- * iSla Design Tokens — Phase 1 v3 (Exact Pixel Radii, Zero Rectangle Flash, 1:1 Contrast)
+ * iSla Design Tokens — Phase 1 v4
+ * - Exact pixel radii (zero rectangle flash)
+ * - Fixed inner card dimensions (zero text jitter during spring overshoot)
+ * - Right-bubble expansion geometry + Privacy Alert popup tokens
  */
 
 :root {
@@ -19,7 +22,7 @@
   --isla-dot-mic: #ff9f0a;
   --isla-dot-location: #0a84ff;
 
-  /* 1:1 Dynamic Notch dimensions & REAL pixel radii (NEVER 9999px!) */
+  /* 1:1 Dynamic Notch dimensions & REAL pixel radii */
   --notch-normal-w: 114px;
   --notch-normal-h: 32px;
   --notch-normal-r: 16px;
@@ -27,6 +30,10 @@
   --notch-privacy-w: 152px;
   --notch-privacy-h: 32px;
   --notch-privacy-r: 16px;
+
+  --notch-privacy-alert-w: 284px;
+  --notch-privacy-alert-h: 48px;
+  --notch-privacy-alert-r: 24px;
 
   --notch-compact-w: 218px;
   --notch-compact-h: 34px;
@@ -45,10 +52,10 @@
   --notch-connected-h: 80px;
   --notch-connected-r: 40px;
 
-  /* Motion curves: spring for size, smooth non-overshoot for corner radius! */
-  --spring-size: cubic-bezier(0.32, 1.22, 0.48, 1);
-  --spring-wings: cubic-bezier(0.28, 1.32, 0.46, 1);
-  --spring-jelly: cubic-bezier(0.34, 1.44, 0.52, 1);
+  /* Motion curves */
+  --spring-size: cubic-bezier(0.32, 1.18, 0.48, 1);
+  --spring-wings: cubic-bezier(0.28, 1.28, 0.46, 1);
+  --spring-jelly: cubic-bezier(0.34, 1.38, 0.52, 1);
   --ease-radius: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-collapse: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-fade: cubic-bezier(0.25, 0.8, 0.25, 1);

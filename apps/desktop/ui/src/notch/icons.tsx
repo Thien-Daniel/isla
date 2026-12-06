@@ -2,8 +2,8 @@ import { Show } from "solid-js";
 import { PrivacyDotsSnapshot } from "./types";
 
 /**
- * 2-tone shaded AirPods / Earbuds icon matching the subtle depth in the user's spec:
- * left earbud in soft silver (#C7C7CC) slightly behind, right earbud in crisp white (#FFFFFF).
+ * 2-tone shaded AirPods / Earbuds icon:
+ * left earbud in soft silver (#C7C7CC), right earbud in crisp white (#FFFFFF).
  */
 export function EarbudsIcon(props: { size?: number }) {
   const size = () => props.size ?? 22;
@@ -16,7 +16,6 @@ export function EarbudsIcon(props: { size?: number }) {
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      {/* Left earbud (subtle cool silver depth) */}
       <path
         d="M12.2 7.8C9.0 7.8 6.6 10.2 6.6 13.4C6.6 15.8 7.9 17.7 9.9 18.4V27.4C9.9 28.4 10.7 29.2 11.7 29.2C12.7 29.2 13.5 28.4 13.5 27.4V18.3C15.3 17.5 16.6 15.7 16.6 13.4C16.6 10.2 14.8 7.8 12.2 7.8Z"
         fill="#C7C7CC"
@@ -24,7 +23,6 @@ export function EarbudsIcon(props: { size?: number }) {
       <ellipse cx="14.1" cy="12.8" rx="1.15" ry="1.75" fill="#141416" />
       <rect x="11.1" y="21.8" width="1.1" height="4.0" rx="0.55" fill="#8E8E93" />
 
-      {/* Right earbud (crisp foreground white) */}
       <path
         d="M23.8 7.2C27.0 7.2 29.4 9.6 29.4 12.8C29.4 15.2 28.1 17.1 26.1 17.8V27.4C26.1 28.4 25.3 29.2 24.3 29.2C23.3 29.2 22.5 28.4 22.5 27.4V17.7C20.7 16.9 19.4 15.1 19.4 12.8C19.4 9.6 21.2 7.2 23.8 7.2Z"
         fill="#FFFFFF"
@@ -36,7 +34,7 @@ export function EarbudsIcon(props: { size?: number }) {
 }
 
 /**
- * 6-bar animated colorful pink/lavender audio waveform matching Playing & Playdeck Icon.
+ * 6-bar animated colorful pink/lavender audio waveform.
  */
 export function AudioWaveform(props: { playing: boolean; compact?: boolean }) {
   return (
@@ -59,7 +57,7 @@ export function AudioWaveform(props: { playing: boolean; compact?: boolean }) {
 /**
  * Live Privacy Indicator Dots (Green = Camera, Orange = Mic, Blue = Location).
  */
-export function PrivacyDots(props: { privacy: PrivacyDotsSnapshot }) {
+export function PrivacyDots(props: { privacy: PrivacyDotsSnapshot; large?: boolean }) {
   const summary = () => {
     const active: string[] = [];
     if (props.privacy.camera) active.push("Camera");
@@ -72,7 +70,11 @@ export function PrivacyDots(props: { privacy: PrivacyDotsSnapshot }) {
     <Show
       when={props.privacy.camera || props.privacy.microphone || props.privacy.location}
     >
-      <div class="isla-privacy-dots" title={summary()} aria-label={summary()}>
+      <div
+        class={`isla-privacy-dots ${props.large ? "is-large" : ""}`}
+        title={summary()}
+        aria-label={summary()}
+      >
         <Show when={props.privacy.location}>
           <span class="isla-pdot is-location" />
         </Show>
@@ -84,6 +86,47 @@ export function PrivacyDots(props: { privacy: PrivacyDotsSnapshot }) {
         </Show>
       </div>
     </Show>
+  );
+}
+
+/** Crisp Apple SF-style Video Camera icon (`video.fill`) for Privacy Alert popup. */
+export function CameraSensorIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="2.5" y="6" width="13.5" height="12" rx="3.2" fill="#30D158" />
+      <path
+        d="M17.2 10.3L21.1 7.8C21.75 7.38 22.6 7.85 22.6 8.62V15.38C22.6 16.15 21.75 16.62 21.1 16.2L17.2 13.7V10.3Z"
+        fill="#30D158"
+      />
+    </svg>
+  );
+}
+
+/** Crisp Apple SF-style Microphone icon (`mic.fill`) for Privacy Alert popup. */
+export function MicSensorIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="8.5" y="3" width="7" height="11.5" rx="3.5" fill="#FF9F0A" />
+      <path
+        d="M5.5 11.2C5.5 14.8 8.4 17.6 12 17.6C15.6 17.6 18.5 14.8 18.5 11.2"
+        stroke="#FF9F0A"
+        stroke-width="2"
+        stroke-linecap="round"
+      />
+      <path d="M12 17.8V21" stroke="#FF9F0A" stroke-width="2" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+/** Crisp Apple SF-style Location arrow icon (`location.fill`) for Privacy Alert popup. */
+export function LocationSensorIcon() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M20.4 3.6C21.1 3.3 21.7 3.9 21.4 4.6L14.5 20.4C14.1 21.2 12.9 21.1 12.7 20.2L11.1 13.9C11.0 13.4 10.6 13.0 10.1 12.9L3.8 11.3C2.9 11.1 2.8 9.9 3.6 9.5L20.4 3.6Z"
+        fill="#0A84FF"
+      />
+    </svg>
   );
 }
 
@@ -136,7 +179,6 @@ export function BatteryRing(props: { percent: number; size: "mini" | "large" }) 
   );
 }
 
-/** Compact touching double-left triangles matching iOS SF Symbol `backward.fill`. */
 export function PrevIcon() {
   return (
     <svg width="22" height="16" viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
@@ -146,17 +188,15 @@ export function PrevIcon() {
   );
 }
 
-/** Compact touching double-right triangles matching iOS SF Symbol `forward.fill`. */
 export function NextIcon() {
   return (
     <svg width="22" height="16" viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
       <path d="M11.6 7.25L3.1 1.9C2.35 1.42 1.4 1.96 1.4 2.85V13.15C1.4 14.04 2.35 14.58 3.1 14.1L11.6 8.75C12.25 8.34 12.25 7.66 11.6 7.25Z" />
-      <path d="M20.6 7.25L12.1 1.9C11.35 1.42 10.4 1.96 10.4 2.85V13.15C10.4 14.04 11.35 14.58 12.1 14.1L20.6 8.75C21.25 8.34 21.25 7.66 20.6 7.25Z" />
+      <path d="M20.6 7.25L12.1 1.9C11.35 1.42 10.4 1.96 10.4 2.85V13.15C10.4 14.04 11.35 14.58 12.1 14.1L20.6 8.75C21.25 8.34 21.25 7.66 20.6 8.75Z" />
     </svg>
   );
 }
 
-/** Prominent hero Play icon (`play.fill`). */
 export function PlayIcon() {
   return (
     <svg width="22" height="24" viewBox="0 0 22 24" fill="currentColor" aria-hidden="true">
@@ -165,7 +205,6 @@ export function PlayIcon() {
   );
 }
 
-/** Prominent hero Pause icon (`pause.fill`). */
 export function PauseIcon() {
   return (
     <svg width="20" height="22" viewBox="0 0 20 22" fill="currentColor" aria-hidden="true">
@@ -175,7 +214,6 @@ export function PauseIcon() {
   );
 }
 
-/** Authentic AirPlay / Audio Route icon (`airplayaudio`). */
 export function AirPlayIcon() {
   return (
     <svg
