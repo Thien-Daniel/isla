@@ -33,13 +33,34 @@ pub struct MediaSessionSnapshot {
     pub artwork_base64: Option<String>,
 }
 
+/// Privacy sensor categories represented by the 5 colored status dots on the iSla Notch.
+/// Exact color-to-sensor mapping will follow the annotated design spec 1:1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivacySensorKind {
+    Location,
+    Camera,
+    Microphone,
+    ScreenCapture,
+    BackgroundActivity,
+}
+
+/// Active privacy indicator reported by Windows CapabilityAccessManager / OS hooks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrivacyIndicator {
+    pub sensor: PrivacySensorKind,
+    pub active: bool,
+    pub app_name: Option<String>,
+    pub process_id: Option<u32>,
+}
+
 /// System HUD change events routed into the Dynamic Notch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SystemHudEvent {
     Volume { level: u8, muted: bool },
     Brightness { level: u8 },
-    Microphone { active: bool, app_name: Option<String> },
+    PrivacyDots { indicators: Vec<PrivacyIndicator> },
     Battery { percent: u8, charging: bool },
     /// Any Bluetooth earbuds/headphones rendered with an AirPods-style Notch popup.
     BluetoothAudio {
