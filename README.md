@@ -25,9 +25,20 @@ isla/
 │   └── isla-sdk/       # Public lightweight Rust SDK for 3rd-party Live Activity developers
 ├── apps/
 │   └── desktop/        # Tauri v2 unified binary + Lazy-Loaded SolidJS UI
+├── schemas/            # Official JSON Schema for 3rd-party Live Activities
+├── examples/           # Zero-dependency JS, Python, and Rust handoff starters
 ├── design/             # Design specs, annotated mockups, motion curves, demo assets
-└── docs/               # Protocol specs & contributor guides
+└── docs/               # Developer Handoff guide & IPC protocol specs
 ```
+
+## Developer Handoff (Adopt Isla in Your Own Project)
+
+Isla is modular by design so external developers can integrate it in 3 ways:
+1. **Push Live Activities from any app (5-min setup):** Use our permission-gated Local IPC API with [live-activity.schema.json](schemas/live-activity.schema.json) and copy-paste starters in [`examples/`](examples/) (JS, Python, Rust).
+2. **Embed individual Rust crates:** Depend directly on `isla-core`, `isla-os`, `isla-ipc`, `isla-auth`, or `isla-sdk` in your own Rust/Tauri app.
+3. **Fork & extend:** Swap design tokens or register custom lazy-loaded mini-apps.
+
+👉 Full instructions: **[docs/DEVELOPER_HANDOFF.md](docs/DEVELOPER_HANDOFF.md)**
 
 ## Roadmap
 

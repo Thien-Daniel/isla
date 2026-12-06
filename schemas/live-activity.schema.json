@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isla.app/schemas/live-activity.schema.json",
+  "title": "Isla PushActivityRequest",
+  "description": "Schema for pushing a 3rd-party Live Activity into Isla's Dynamic Notch & Now Bar.",
+  "type": "object",
+  "required": ["priority", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "activity_id": {
+      "type": ["string", "null"],
+      "format": "uuid",
+      "description": "Optional UUID to update an existing activity in place. Omit to create a new one."
+    },
+    "priority": {
+      "type": "string",
+      "enum": ["low", "normal", "high", "urgent"],
+      "default": "normal"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "subtitle": {
+      "type": ["string", "null"],
+      "maxLength": 120
+    },
+    "compact_leading": {
+      "type": ["string", "null"],
+      "description": "Icon identifier, emoji, or small data URI rendered on the left side of the compact pill."
+    },
+    "compact_trailing": {
+      "type": ["string", "null"],
+      "description": "Short metric rendered on the right side of the compact pill (e.g. '64%', '01:45')."
+    },
+    "progress": {
+      "type": ["number", "null"],
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "accent_color": {
+      "type": ["string", "null"],
+      "pattern": "^#[0-9A-Fa-f]{6}$"
+    },
+    "ttl_secs": {
+      "type": ["integer", "null"],
+      "minimum": 5,
+      "maximum": 86400,
+      "default": 300,
+      "description": "Auto-dismiss timeout in seconds if no heartbeat/update arrives."
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "icon": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}
