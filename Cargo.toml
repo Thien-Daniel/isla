@@ -15,7 +15,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 authors = ["iSla Contributors"]
-repository = "https://github.com/your-username/isla"
+repository = "https://github.com/Thien-Daniel/isla"
 description = "iSla — Ultra-lightweight, open-source Dynamic Notch & Apple-inspired mini-apps suite built with Rust."
 
 [workspace.dependencies]

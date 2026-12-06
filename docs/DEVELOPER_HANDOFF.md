@@ -37,8 +37,8 @@ Thêm vào `Cargo.toml` của dự án bạn:
 
 ```toml
 [dependencies]
-isla-core = { git = "https://github.com/your-username/isla", package = "isla-core" }
-isla-sdk  = { git = "https://github.com/your-username/isla", package = "isla-sdk" }
+isla-core = { git = "https://github.com/Thien-Daniel/isla", package = "isla-core" }
+isla-sdk  = { git = "https://github.com/Thien-Daniel/isla", package = "isla-sdk" }
 ```
 
 ---

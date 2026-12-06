@@ -1,6 +1,10 @@
+<p align="center">
+  <img src="design/brand/isla-banner.png" alt="iSla Banner" width="760" />
+</p>
+
 # iSla
 
-> Ultra-lightweight, open-source **Dynamic Notch**, **Now Bar**, and **Apple-inspired mini-apps suite** powered by **Rust**.
+> Ultra-lightweight, open-source **Dynamic Notch**, **Now Bar**, **AirPods-style Bluetooth HUD**, **BYO-AI Assistant**, and **Apple-inspired mini-apps suite** powered by **Rust**.
 
 ## Highlights
 
