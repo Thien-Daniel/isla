@@ -1,12 +1,4 @@
 //! iSla unified desktop shell (Tauri v2 + Rust Core).
-//!
-//! Architectural highlights:
-//! - Non-activating, topmost Dynamic Notch overlay window (`notch`), auto-centered at top of screen.
-//! - Rust-driven Win32 `GetCursorPos` hit-test loop (`40Hz`, 0% CPU) eliminating `WS_EX_TRANSPARENT`
-//!   lockout and automatically collapsing expanded cards when the user clicks outside.
-//! - True-Connected Windows Bluetooth Audio (`DEVPKEY_Device_IsConnected`) & SMTC Media bridge.
-//! - Lazy-loaded mini-app windows created on demand and destroyed on close to minimize RAM.
-//! - Global shutdown hotkey (`Ctrl + Alt + Shift + F11`) cleanly exits the entire app.
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -16,8 +8,10 @@ use std::time::Duration;
 
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
-    configure_notch_overlay_hwnd, poll_live_os_state, send_media_command, tick_overlay_cursor,
-    LiveOsSnapshot, MediaControlCommand, NotchHitBounds,
+    configure_notch_overlay_hwnd, poll_audio_and_brightness, poll_live_os_state,
+    read_clipboard_sequence, send_media_command, set_lcd_brightness, set_master_mute,
+    set_master_volume, tick_overlay_cursor, LiveOsSnapshot, MediaControlCommand, NotchHitBounds,
+    SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -73,12 +67,12 @@ impl MiniAppId {
 
     fn default_size(self) -> (f64, f64) {
         match self {
-            Self::Calculator => (260.0, 380.0),
-            Self::Weather => (420.0, 620.0),
-            Self::Reminders => (540.0, 560.0),
-            Self::Notes => (760.0, 540.0),
-            Self::Calendar => (880.0, 620.0),
-            Self::Settings => (720.0, 540.0),
+            Self::Calculator => (272.0, 412.0),
+            Self::Weather => (430.0, 560.0),
+            Self::Reminders => (560.0, 520.0),
+            Self::Notes => (740.0, 520.0),
+            Self::Calendar => (780.0, 560.0),
+            Self::Settings => (680.0, 480.0),
         }
     }
 }
@@ -106,29 +100,43 @@ fn set_notch_expanded(
     Ok(engine.snapshot())
 }
 
-/// Returns the latest cached Windows SMTC media & Bluetooth earbuds snapshot.
 #[tauri::command]
 fn get_live_state(state: State<'_, IslaAppState>) -> Result<LiveOsSnapshot, String> {
     let live = state.live_os.lock().map_err(|_| "live state lock poisoned")?;
     Ok(live.clone())
 }
 
-/// Sends Play/Pause, Next, Previous, or Seek directly to Windows SMTC.
 #[tauri::command]
 fn media_command(cmd: MediaControlCommand) -> Result<(), String> {
     send_media_command(cmd).map_err(|e| e.to_string())
 }
 
-/// Updates the active logical CSS bounding box of the Notch pill/card for Win32 cursor hit-testing.
 #[tauri::command]
-fn update_notch_bounds(bounds: NotchHitBounds, state: State<'_, IslaAppState>) -> Result<(), String> {
+fn set_system_volume(percent: u8) -> Result<(), String> {
+    set_master_volume(percent).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_system_mute(muted: bool) -> Result<(), String> {
+    set_master_mute(muted).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_system_brightness(percent: u8) -> Result<(), String> {
+    set_lcd_brightness(percent).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_notch_bounds(
+    bounds: NotchHitBounds,
+    state: State<'_, IslaAppState>,
+) -> Result<(), String> {
     if let Ok(mut guard) = state.hit_bounds.lock() {
         *guard = bounds;
     }
     Ok(())
 }
 
-/// Opens a mini-app lazily (creates the WebView only when requested, focuses if already open).
 #[tauri::command]
 fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
     let label = id.window_label();
@@ -143,6 +151,7 @@ fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
         .inner_size(width, height)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .center()
         .build()
         .map_err(|e| e.to_string())?;
@@ -150,7 +159,6 @@ fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
     Ok(())
 }
 
-/// Clean shutdown invoked by `Ctrl + Alt + Shift + F11` or Settings -> Quit.
 #[tauri::command]
 fn quit_isla(app: AppHandle, state: State<'_, IslaAppState>) {
     state.running.store(false, Ordering::SeqCst);
@@ -179,6 +187,7 @@ fn setup_notch_window(app: &AppHandle) -> isize {
         }
     }
 
+    let _ = win.show();
     0
 }
 
@@ -194,6 +203,7 @@ pub fn run() {
     let running_for_shortcut = Arc::clone(&running);
     let running_for_poller = Arc::clone(&running);
     let running_for_cursor = Arc::clone(&running);
+    let running_for_hud = Arc::clone(&running);
     let bounds_for_cursor = Arc::clone(&hit_bounds);
 
     tauri::Builder::default()
@@ -214,13 +224,12 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
-            // 1. Register global emergency/quick-exit hotkey: Ctrl + Alt + Shift + F11
             let _ = app.global_shortcut().register(exit_shortcut);
 
-            // 2. Position Notch top-center & apply Win32 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            // Position & cloak Notch from Win+Tab BEFORE showing
             let raw_hwnd = setup_notch_window(app.handle());
 
-            // 3. Spawn 40Hz Win32 cursor hit-test & outside-click watcher (0% CPU, zero lockout)
+            // 1. 40Hz Win32 cursor hit-test & Win+D shield
             let cursor_handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("isla-win32-cursor".into())
@@ -258,7 +267,55 @@ pub fn run() {
                 })
                 .ok();
 
-            // 4. Spawn lightweight background OS poller (SMTC Media + True-Connected Bluetooth)
+            // 2. 12Hz System HUD (Volume, Mute, Brightness) & Clipboard Copy watcher
+            let hud_handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("isla-hud-watcher".into())
+                .spawn(move || {
+                    let mut prev_ab = poll_audio_and_brightness();
+                    let mut prev_clip = read_clipboard_sequence();
+
+                    while running_for_hud.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(80));
+
+                        let ab = poll_audio_and_brightness();
+                        if ab.muted != prev_ab.muted {
+                            let _ = hud_handle.emit(
+                                "isla://hud-event",
+                                SystemHudEvent::Mute {
+                                    muted: ab.muted,
+                                    level: ab.volume_percent,
+                                },
+                            );
+                        } else if ab.volume_percent != prev_ab.volume_percent {
+                            let _ = hud_handle.emit(
+                                "isla://hud-event",
+                                SystemHudEvent::Volume {
+                                    level: ab.volume_percent,
+                                    muted: ab.muted,
+                                },
+                            );
+                        }
+
+                        if ab.brightness_percent != prev_ab.brightness_percent {
+                            if let Some(b) = ab.brightness_percent {
+                                let _ = hud_handle
+                                    .emit("isla://hud-event", SystemHudEvent::Brightness { level: b });
+                            }
+                        }
+                        prev_ab = ab;
+
+                        let clip = read_clipboard_sequence();
+                        if clip != 0 && prev_clip != 0 && clip != prev_clip {
+                            let _ = hud_handle
+                                .emit("isla://hud-event", SystemHudEvent::ClipboardCopied);
+                        }
+                        prev_clip = clip;
+                    }
+                })
+                .ok();
+
+            // 3. SMTC Media + Bluetooth + Privacy Dots poller
             let os_handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("isla-os-poller".into())
@@ -285,6 +342,9 @@ pub fn run() {
             set_notch_expanded,
             get_live_state,
             media_command,
+            set_system_volume,
+            set_system_mute,
+            set_system_brightness,
             update_notch_bounds,
             open_mini_app,
             quit_isla,

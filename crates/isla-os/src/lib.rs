@@ -3,15 +3,18 @@
 //! Responsibilities:
 //! - Global shutdown hotkey (`Ctrl + Alt + Shift + F11`)
 //! - System Media Transport Controls (SMTC) listener & controls for Now Playing
-//! - True-Connected Windows Bluetooth Audio & Battery detector (`BTHENUM\DEV_` + active `MMDEVAPI`)
-//! - Hardware-level Privacy Indicator detector (Mic CoreAudio `eCapture` + Camera `PowerDeviceD0` + Location)
-//! - `Win + D`-immune, non-activating, DPI-aware Win32 Notch overlay cursor hit-testing
+//! - True-Connected Windows Bluetooth Audio & Battery detector
+//! - Hardware-level Privacy Indicator detector (Mic CoreAudio + Camera PowerState + Location)
+//! - System Master Volume, Mute (`SilentMode`), Display Brightness (`\\.\LCD`), & Clipboard watcher
+//! - `Win + Tab` & `Win + D` immune, non-activating Win32 Notch overlay cursor hit-testing
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[cfg(windows)]
 mod windows_bluetooth;
+#[cfg(windows)]
+mod windows_hud;
 #[cfg(windows)]
 mod windows_media;
 #[cfg(windows)]
@@ -25,7 +28,7 @@ pub const GLOBAL_EXIT_HOTKEY_LABEL: &str = "Ctrl+Alt+Shift+F11";
 pub enum OsBridgeError {
     #[error("failed to register global hotkey '{shortcut}': {reason}")]
     HotkeyRegistrationFailed { shortcut: String, reason: String },
-    #[error("media control command failed: {0}")]
+    #[error("OS command failed: {0}")]
     MediaCommandFailed(String),
     #[error("OS feature not supported on this platform: {0}")]
     UnsupportedPlatform(&'static str),
@@ -43,15 +46,14 @@ pub struct NotchHitBounds {
 impl Default for NotchHitBounds {
     fn default() -> Self {
         Self {
-            x: (520.0 - 112.0) / 2.0,
+            x: (520.0 - 114.0) / 2.0,
             y: 6.0,
-            width: 112.0,
+            width: 114.0,
             height: 32.0,
         }
     }
 }
 
-/// Result of a single Win32 cursor hit-test tick.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OverlayTickResult {
     pub cursor_inside: bool,
@@ -59,7 +61,6 @@ pub struct OverlayTickResult {
     pub clicked_outside: bool,
 }
 
-/// Snapshot of the currently playing system media session (Spotify, Chrome, YouTube, VLC, etc.).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MediaSessionSnapshot {
     pub app_id: String,
@@ -72,7 +73,6 @@ pub struct MediaSessionSnapshot {
     pub artwork_data_url: Option<String>,
 }
 
-/// Media playback commands dispatched back to Windows SMTC.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum MediaControlCommand {
@@ -82,7 +82,6 @@ pub enum MediaControlCommand {
     Seek { position_secs: f64 },
 }
 
-/// Snapshot of an active Bluetooth audio device (earbuds / headphones) and its battery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BluetoothAudioSnapshot {
     pub device_name: String,
@@ -90,18 +89,21 @@ pub struct BluetoothAudioSnapshot {
     pub battery_percent: Option<u8>,
 }
 
-/// Real-time status of privacy-sensitive hardware sensors (Camera, Microphone, Location).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrivacyDotsSnapshot {
-    /// Green dot (`#30D158`) — Webcam / Camera actively streaming (`PowerDeviceD0`).
     pub camera: bool,
-    /// Orange dot (`#FF9F0A`) — Microphone actively capturing audio (`AudioSessionStateActive`).
     pub microphone: bool,
-    /// Blue dot (`#0A84FF`) — Geolocation sensor active.
     pub location: bool,
 }
 
-/// Combined live OS state emitted to the iSla Dynamic Notch UI.
+/// Live snapshot of Windows Master Volume, Mute, and Display Brightness.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemAudioBrightnessSnapshot {
+    pub volume_percent: u8,
+    pub muted: bool,
+    pub brightness_percent: Option<u8>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LiveOsSnapshot {
     pub media: Option<MediaSessionSnapshot>,
@@ -109,7 +111,6 @@ pub struct LiveOsSnapshot {
     pub privacy: PrivacyDotsSnapshot,
 }
 
-/// Privacy sensor categories represented by colored status dots on the iSla Notch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivacySensorKind {
@@ -120,7 +121,6 @@ pub enum PrivacySensorKind {
     BackgroundActivity,
 }
 
-/// Active privacy indicator reported by OS hooks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrivacyIndicator {
     pub sensor: PrivacySensorKind,
@@ -129,25 +129,15 @@ pub struct PrivacyIndicator {
     pub process_id: Option<u32>,
 }
 
-/// System HUD change events routed into the Dynamic Notch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SystemHudEvent {
     Volume { level: u8, muted: bool },
+    Mute { muted: bool, level: u8 },
     Brightness { level: u8 },
-    PrivacyDots { indicators: Vec<PrivacyIndicator> },
-    Battery { percent: u8, charging: bool },
-    BluetoothAudio {
-        device_name: String,
-        connected: bool,
-        battery_percent: Option<u8>,
-        left_percent: Option<u8>,
-        right_percent: Option<u8>,
-        case_percent: Option<u8>,
-    },
+    ClipboardCopied,
 }
 
-/// Global shortcut descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlobalExitShortcut {
     pub ctrl: bool,
@@ -167,7 +157,6 @@ impl Default for GlobalExitShortcut {
     }
 }
 
-/// Polls Windows SMTC media, genuinely connected Bluetooth earbuds, and active Privacy sensors.
 pub fn poll_live_os_state() -> LiveOsSnapshot {
     LiveOsSnapshot {
         media: poll_current_media(),
@@ -218,6 +207,64 @@ pub fn poll_privacy_dots() -> PrivacyDotsSnapshot {
     #[cfg(not(windows))]
     {
         PrivacyDotsSnapshot::default()
+    }
+}
+
+pub fn poll_audio_and_brightness() -> SystemAudioBrightnessSnapshot {
+    #[cfg(windows)]
+    {
+        windows_hud::poll_audio_and_brightness()
+    }
+    #[cfg(not(windows))]
+    {
+        SystemAudioBrightnessSnapshot::default()
+    }
+}
+
+pub fn read_clipboard_sequence() -> u32 {
+    #[cfg(windows)]
+    {
+        windows_hud::read_clipboard_sequence()
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+pub fn set_master_volume(percent: u8) -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_hud::set_master_volume(percent)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = percent;
+        Err(OsBridgeError::UnsupportedPlatform("volume"))
+    }
+}
+
+pub fn set_master_mute(muted: bool) -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_hud::set_master_mute(muted)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = muted;
+        Err(OsBridgeError::UnsupportedPlatform("mute"))
+    }
+}
+
+pub fn set_lcd_brightness(percent: u8) -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_hud::set_lcd_brightness(percent)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = percent;
+        Err(OsBridgeError::UnsupportedPlatform("brightness"))
     }
 }
 

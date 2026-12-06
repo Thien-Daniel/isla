@@ -1,21 +1,10 @@
 import { Show } from "solid-js";
 import { PrivacyDotsSnapshot } from "./types";
 
-/**
- * 2-tone shaded AirPods / Earbuds icon:
- * left earbud in soft silver (#C7C7CC), right earbud in crisp white (#FFFFFF).
- */
 export function EarbudsIcon(props: { size?: number }) {
   const size = () => props.size ?? 22;
   return (
-    <svg
-      width={size()}
-      height={size()}
-      viewBox="0 0 36 36"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
+    <svg width={size()} height={size()} viewBox="0 0 36 36" fill="none" aria-hidden="true">
       <path
         d="M12.2 7.8C9.0 7.8 6.6 10.2 6.6 13.4C6.6 15.8 7.9 17.7 9.9 18.4V27.4C9.9 28.4 10.7 29.2 11.7 29.2C12.7 29.2 13.5 28.4 13.5 27.4V18.3C15.3 17.5 16.6 15.7 16.6 13.4C16.6 10.2 14.8 7.8 12.2 7.8Z"
         fill="#C7C7CC"
@@ -33,9 +22,6 @@ export function EarbudsIcon(props: { size?: number }) {
   );
 }
 
-/**
- * 6-bar animated colorful pink/lavender audio waveform.
- */
 export function AudioWaveform(props: { playing: boolean; compact?: boolean }) {
   return (
     <div
@@ -54,9 +40,6 @@ export function AudioWaveform(props: { playing: boolean; compact?: boolean }) {
   );
 }
 
-/**
- * Live Privacy Indicator Dots (Green = Camera, Orange = Mic, Blue = Location).
- */
 export function PrivacyDots(props: { privacy: PrivacyDotsSnapshot; large?: boolean }) {
   const summary = () => {
     const active: string[] = [];
@@ -67,9 +50,7 @@ export function PrivacyDots(props: { privacy: PrivacyDotsSnapshot; large?: boole
   };
 
   return (
-    <Show
-      when={props.privacy.camera || props.privacy.microphone || props.privacy.location}
-    >
+    <Show when={props.privacy.camera || props.privacy.microphone || props.privacy.location}>
       <div
         class={`isla-privacy-dots ${props.large ? "is-large" : ""}`}
         title={summary()}
@@ -89,7 +70,6 @@ export function PrivacyDots(props: { privacy: PrivacyDotsSnapshot; large?: boole
   );
 }
 
-/** Crisp Apple SF-style Video Camera icon (`video.fill`) for Privacy Alert popup. */
 export function CameraSensorIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -102,7 +82,6 @@ export function CameraSensorIcon() {
   );
 }
 
-/** Crisp Apple SF-style Microphone icon (`mic.fill`) for Privacy Alert popup. */
 export function MicSensorIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -118,7 +97,6 @@ export function MicSensorIcon() {
   );
 }
 
-/** Crisp Apple SF-style Location arrow icon (`location.fill`) for Privacy Alert popup. */
 export function LocationSensorIcon() {
   return (
     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -130,9 +108,115 @@ export function LocationSensorIcon() {
   );
 }
 
-/**
- * Apple-green circular battery gauge matching Connect (mini) & Connected (large).
- */
+/** 1:1 Brightness Sun icon (solid center disc + 12 crisp radiating rays). */
+export function BrightnessSunIcon() {
+  const rays = Array.from({ length: 12 }, (_, i) => i * 30);
+  return (
+    <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <circle cx="16" cy="16" r="7.2" fill="#FFFFFF" />
+      {rays.map((deg) => (
+        <line
+          x1="16"
+          y1="2.4"
+          x2="16"
+          y2="5.8"
+          stroke="#FFFFFF"
+          stroke-width="2.1"
+          stroke-linecap="round"
+          transform={`rotate(${deg} 16 16)`}
+        />
+      ))}
+    </svg>
+  );
+}
+
+/** 1:1 Speaker Volume icon matching spec (`speaker.wave.2.fill`). */
+export function VolumeSpeakerIcon(props: { level: number }) {
+  return (
+    <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path
+        d="M5.5 12.2H10.2L16.8 6.8C17.6 6.15 18.8 6.72 18.8 7.75V24.25C18.8 25.28 17.6 25.85 16.8 25.2L10.2 19.8H5.5C4.56 19.8 3.8 19.04 3.8 18.1V13.9C3.8 12.96 4.56 12.2 5.5 12.2Z"
+        fill="#FFFFFF"
+      />
+      <Show when={props.level > 0}>
+        <path
+          d="M22.2 12.2C23.9 14.3 23.9 17.7 22.2 19.8"
+          stroke="#FFFFFF"
+          stroke-width="2.2"
+          stroke-linecap="round"
+        />
+      </Show>
+      <Show when={props.level >= 45}>
+        <path
+          d="M25.6 9.3C28.5 13.1 28.5 18.9 25.6 22.7"
+          stroke="#FFFFFF"
+          stroke-width="2.2"
+          stroke-linecap="round"
+        />
+      </Show>
+    </svg>
+  );
+}
+
+/** 1:1 SilentMode Bell icon (`bell.slash.fill` when ON, `bell.fill` when OFF). */
+export function SilentBellIcon(props: { muted: boolean }) {
+  return (
+    <svg
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      class={`isla-bell-svg ${props.muted ? "is-muted" : "is-unmuted"}`}
+      aria-hidden="true"
+    >
+      <path
+        d="M12 3.2C8.7 3.2 6.2 5.8 6.2 9.2V13.4L4.4 15.6C3.9 16.2 4.3 17.1 5.1 17.1H18.9C19.7 17.1 20.1 16.2 19.6 15.6L17.8 13.4V9.2C17.8 5.8 15.3 3.2 12 3.2Z"
+        fill="#FFFFFF"
+      />
+      <path d="M9.7 18.4C10.1 19.6 11.0 20.4 12 20.4C13.0 20.4 13.9 19.6 14.3 18.4H9.7Z" fill="#FFFFFF" />
+      <Show when={props.muted}>
+        <line x1="3.6" y1="3.8" x2="20.4" y2="20.2" stroke="#000000" stroke-width="3.8" stroke-linecap="round" />
+        <line x1="3.6" y1="3.8" x2="20.4" y2="20.2" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" />
+      </Show>
+    </svg>
+  );
+}
+
+/** 1:1 Clipboard Copy 2-layer stacked rounded diamond icon from spec. */
+export function ClipboardLayersIcon() {
+  return (
+    <svg width="36" height="36" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      {/* Bottom grey rounded diamond */}
+      <path
+        d="M7.6 24.4L17.3 31.4C18.9 32.55 21.1 32.55 22.7 31.4L32.4 24.4C34.1 23.2 34.1 20.8 32.4 19.6L22.7 12.6C21.1 11.45 18.9 11.45 17.3 12.6L7.6 19.6C5.9 20.8 5.9 23.2 7.6 24.4Z"
+        fill="#6E6E73"
+      />
+      {/* Top crisp white rounded diamond */}
+      <path
+        d="M7.6 17.8L17.3 24.8C18.9 25.95 21.1 25.95 22.7 24.8L32.4 17.8C34.1 16.6 34.1 14.2 32.4 13.0L22.7 6.0C21.1 4.85 18.9 4.85 17.3 6.0L7.6 13.0C5.9 14.2 5.9 16.6 7.6 17.8Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
+/** 1:1 White Checkmark inside White Circular Ring for Clipboard Copy toast. */
+export function CopyCheckCircleIcon() {
+  return (
+    <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      <circle cx="20" cy="20" r="17.2" stroke="#FFFFFF" stroke-width="2.6" />
+      <path
+        d="M13.2 20.6L17.8 25.2L27.0 15.2"
+        stroke="#FFFFFF"
+        stroke-width="2.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="isla-copy-check-path"
+      />
+    </svg>
+  );
+}
+
 export function BatteryRing(props: { percent: number; size: "mini" | "large" }) {
   const clamped = () => Math.max(0, Math.min(100, Math.round(props.percent)));
   const isLarge = () => props.size === "large";

@@ -1,48 +1,123 @@
 //! Clean-room Win32 overlay window manager for iSla's Dynamic Notch.
 //!
 //! Capabilities:
-//! 1. Eliminates `WS_EX_TRANSPARENT` lockout via 40Hz physical `GetCursorPos` hit-testing.
-//! 2. Applies `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` and strips `WS_MINIMIZEBOX` so clicking
-//!    Notch controls never steals focus from active games/apps and stays out of `Alt+Tab`.
-//! 3. **`Win + D` (Show Desktop) Immunity:** Detects minimization or Desktop `WorkerW`/`Progman`
-//!    Z-order elevation and immediately restores the Notch to un-activated topmost visibility!
-//! 4. Detects mouse clicks outside the expanded Notch so `Playdeck` / `Connected` collapses.
+//! 1. **Zero Window Footprint in `Win + Tab` (Task View), `Alt + Tab`, and Taskbar:**
+//!    - Window starts hidden (`visible: false` in `tauri.conf.json`).
+//!    - Before first `ShowWindow`, attaches an unmapped hidden owner window (`GWLP_HWNDPARENT`),
+//!      applies `WS_POPUP` + `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, sets `DWMWA_EXCLUDED_FROM_PEEK`,
+//!      and removes any shell tab via `ITaskbarList::DeleteTab`!
+//! 2. **`Win + D` (Show Desktop) Immunity:** Restores un-activated topmost visibility whenever
+//!    `WorkerW` / `Progman` rises to foreground.
+//! 3. **40Hz Physical `GetCursorPos` Hit-Testing:** Eliminates `WS_EX_TRANSPARENT` lockout and
+//!    emits outside-click events so expanded cards collapse naturally.
 
 use core::ffi::c_void;
+use std::mem::size_of;
+use std::sync::OnceLock;
+use windows::core::w;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic,
-    IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
-    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    CreateWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowRect, IsIconic, IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::{NotchHitBounds, OverlayTickResult};
 
-/// Applies non-activating, un-minimizable topmost tool-window styles to the Notch HWND.
+static HIDDEN_OWNER_HWND: OnceLock<isize> = OnceLock::new();
+
+unsafe fn get_or_create_hidden_owner() -> isize {
+    *HIDDEN_OWNER_HWND.get_or_init(|| {
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("STATIC"),
+            w!("iSlaHiddenOwner"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_or_default();
+        hwnd.0 as isize
+    })
+}
+
+/// Hides the Notch HWND completely from `Win + Tab` (Task View), `Alt + Tab`, and Taskbar,
+/// then reveals it cleanly without stealing focus.
 pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
     if raw_hwnd == 0 {
         return;
     }
     unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let hwnd = HWND(raw_hwnd as *mut c_void);
 
-        // Strip minimize/maximize capability so OS shell shortcuts avoid minimizing it
+        // 1. Assign hidden unmapped owner BEFORE first show -> hides from Win+Tab Task View!
+        let owner = get_or_create_hidden_owner();
+        if owner != 0 {
+            let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
+        }
+
+        // 2. Strip standard frame/caption/minimize styles so DWM treats it as pure overlay popup
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-        let clean_style = style & !((WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize);
+        let strip_mask = (WS_CAPTION.0
+            | WS_THICKFRAME.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0
+            | WS_SYSMENU.0) as isize;
+        let clean_style = (style & !strip_mask) | (WS_POPUP.0 as isize);
         let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, clean_style);
 
+        // 3. Apply non-activating toolwindow extended styles
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let desired_ex = ex_style
             | (WS_EX_TOOLWINDOW.0 as isize)
             | (WS_EX_NOACTIVATE.0 as isize)
+            | (WS_EX_TOPMOST.0 as isize)
             | (WS_EX_LAYERED.0 as isize)
             | (WS_EX_TRANSPARENT.0 as isize);
         let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
 
+        // 4. Exclude from Aero Peek / DWM transitions & explicitly delete from Shell Taskbar/TaskView
+        let flag_true: u32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_EXCLUDED_FROM_PEEK,
+            &flag_true as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &flag_true as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
+
+        if let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_ALL) {
+            if taskbar.HrInit().is_ok() {
+                let _ = taskbar.DeleteTab(hwnd);
+            }
+        }
+
+        // 5. Reveal window now that toolwindow + owner metadata are locked in!
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(
             hwnd,
             HWND_TOPMOST,
@@ -76,8 +151,6 @@ pub fn tick_overlay_cursor(
         let hwnd = HWND(raw_hwnd as *mut c_void);
         *tick_counter = tick_counter.wrapping_add(1);
 
-        // Shield against `Win + D` / `Win + M`:
-        // `Win + D` either minimizes windows or raises `WorkerW` / `Progman` above `HWND_TOPMOST`.
         if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(
@@ -90,7 +163,6 @@ pub fn tick_overlay_cursor(
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
         } else if is_desktop_shell_foreground() || (*tick_counter % 12 == 0) {
-            // Re-assert HWND_TOPMOST above WorkerW immediately on Win+D and every ~300ms
             let _ = SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -151,7 +223,6 @@ pub fn tick_overlay_cursor(
     }
 }
 
-/// Returns true when the Windows Desktop host (`WorkerW` or `Progman`) is foreground (e.g. `Win + D`).
 unsafe fn is_desktop_shell_foreground() -> bool {
     let fg = GetForegroundWindow();
     if fg.0.is_null() {

@@ -1,8 +1,7 @@
 /*
- * iSla Dynamic Notch Styles — Phase 1 v4
- * 1. Right-origin Bluetooth expansion (`connected_right`) when music is playing
- * 2. Locked inner dimensions + pure opacity reveal -> ZERO text jitter/wiggle
- * 3. Privacy Alert popup (`privacy_alert`: left sensor icon, right colored dot -> shrinks back)
+ * iSla Dynamic Notch Styles — Phase 1 v5
+ * - Squish-then-Bloom ("Co lại rồi dãn ra") for Volume, Brightness, SilentMode & Copy
+ * - 1:1 HUD Sliders, SilentMode ON/OFF, Clipboard Copy & macOS Mini-App Launcher
  */
 
 .isla-stage {
@@ -60,13 +59,44 @@
   height: var(--notch-normal-h);
   border-radius: var(--notch-normal-r);
   transition:
-    width 410ms var(--spring-size),
-    height 410ms var(--spring-size),
-    border-radius 330ms var(--ease-radius),
-    opacity 200ms var(--ease-fade);
+    width 400ms var(--spring-size),
+    height 400ms var(--spring-size),
+    border-radius 320ms var(--ease-radius),
+    opacity 190ms var(--ease-fade);
 }
 
-/* Stage-1 Collapse into Normal center capsule */
+/* Beat 1 of Squish-then-Bloom ("Co lại"): fast inward squeeze */
+.isla-notch-cluster[data-state="squish"] .isla-pill-shape,
+.isla-notch-cluster[data-state="squish"] .isla-pill-content {
+  width: var(--notch-squish-w);
+  height: var(--notch-squish-h);
+  border-radius: var(--notch-squish-r);
+  transition:
+    width 115ms var(--ease-squish),
+    height 115ms var(--ease-squish),
+    border-radius 115ms var(--ease-squish);
+}
+
+.isla-notch-cluster[data-state="squish"] .isla-bubble-shape,
+.isla-notch-cluster[data-state="squish"] .isla-bubble-content {
+  width: 0px;
+  margin-left: 0px;
+  opacity: 0;
+  transition:
+    width 110ms var(--ease-squish),
+    margin-left 110ms var(--ease-squish),
+    opacity 90ms linear;
+}
+
+/* Beat 2 of Squish-then-Bloom ("Dãn ra"): lively spring bloom */
+.isla-notch-cluster.is-blooming .isla-pill-shape,
+.isla-notch-cluster.is-blooming .isla-pill-content {
+  transition:
+    width 380ms var(--spring-bloom),
+    height 380ms var(--spring-bloom),
+    border-radius 280ms var(--ease-radius);
+}
+
 .isla-notch-cluster.is-collapsing-stage1 .isla-pill-shape,
 .isla-notch-cluster.is-collapsing-stage1 .isla-pill-content {
   transition:
@@ -75,7 +105,6 @@
     border-radius 195ms var(--ease-collapse);
 }
 
-/* Stage-2 Horizontal Wing Stretch out from Normal */
 .isla-notch-cluster.is-stretching-wings .isla-pill-shape,
 .isla-notch-cluster.is-stretching-wings .isla-pill-content {
   transition:
@@ -139,6 +168,31 @@
   border-radius: var(--notch-compact-r);
 }
 
+.isla-notch-cluster[data-state="hud_volume"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_volume"] .isla-pill-content,
+.isla-notch-cluster[data-state="hud_brightness"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_brightness"] .isla-pill-content,
+.isla-notch-cluster[data-state="hud_silent"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_silent"] .isla-pill-content {
+  width: var(--notch-hud-w);
+  height: var(--notch-hud-h);
+  border-radius: var(--notch-hud-r);
+}
+
+.isla-notch-cluster[data-state="hud_copy"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_copy"] .isla-pill-content {
+  width: var(--notch-copy-w);
+  height: var(--notch-copy-h);
+  border-radius: var(--notch-copy-r);
+}
+
+.isla-notch-cluster[data-state="launcher"] .isla-pill-shape,
+.isla-notch-cluster[data-state="launcher"] .isla-pill-content {
+  width: var(--notch-launcher-w);
+  height: var(--notch-launcher-h);
+  border-radius: var(--notch-launcher-r);
+}
+
 .isla-notch-cluster[data-state="playdeck"] .isla-pill-shape,
 .isla-notch-cluster[data-state="playdeck"] .isla-pill-content {
   width: var(--notch-playdeck-w);
@@ -146,7 +200,6 @@
   border-radius: var(--notch-playdeck-r);
 }
 
-/* Center-origin Bluetooth Connected (when NO song is playing) */
 .isla-notch-cluster[data-state="connected"] .isla-pill-shape,
 .isla-notch-cluster[data-state="connected"] .isla-pill-content {
   width: var(--notch-connected-w);
@@ -154,7 +207,6 @@
   border-radius: var(--notch-connected-r);
 }
 
-/* Dual Mode: Left Song Pill + Right Earbuds Bubble */
 .isla-notch-cluster[data-state="during_playback"] .isla-pill-shape,
 .isla-notch-cluster[data-state="during_playback"] .isla-pill-content {
   width: var(--notch-split-pill-w);
@@ -172,7 +224,6 @@
   transform: translateX(0) scale(1);
 }
 
-/* Right-Origin Bluetooth Connected (blooms directly from the RIGHT earbuds bubble!) */
 .isla-notch-cluster[data-state="connected_right"] .isla-pill-shape,
 .isla-notch-cluster[data-state="connected_right"] .isla-pill-content {
   width: 0px;
@@ -215,12 +266,6 @@
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
 }
 
-.isla-notch-cluster[data-state="playdeck"] .isla-pill-content,
-.isla-notch-cluster[data-state="connected"] .isla-pill-content,
-.isla-notch-cluster[data-state="privacy_alert"] .isla-pill-content {
-  box-shadow: inset 0 0 0 0.6px rgba(255, 255, 255, 0.08);
-}
-
 .isla-bubble-content {
   position: relative;
   appearance: none;
@@ -257,16 +302,240 @@
   pointer-events: auto;
 }
 
-.isla-notch-cluster[data-state="connected_right"] .isla-bubble-content {
-  box-shadow: inset 0 0 0 0.6px rgba(255, 255, 255, 0.08);
-}
-
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-content:hover {
   transform: scale(1.08);
 }
 
 /* ============================================================================
-   Compact Rows & Privacy Dots
+   1:1 Brightness & Volume Slider HUD (`hud_volume`, `hud_brightness`)
+   ============================================================================ */
+.isla-hud-slider-card {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-hud-w);
+  height: var(--notch-hud-h);
+  padding: 6px 22px 0 22px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  cursor: default;
+  animation: islaDelayedFade 220ms var(--ease-fade);
+}
+
+.isla-hud-bar-hit {
+  flex: 1;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.isla-hud-bar-track {
+  width: 100%;
+  height: 4.5px;
+  border-radius: 3px;
+  background: var(--isla-track-bg);
+  overflow: hidden;
+}
+
+.isla-hud-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--isla-track-fill);
+  transition: width 90ms linear;
+}
+
+.isla-hud-pct {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #f2f2f7;
+  font-variant-numeric: tabular-nums;
+  min-width: 40px;
+  text-align: right;
+}
+
+/* ============================================================================
+   1:1 SilentMode ON / OFF HUD (`hud_silent`)
+   ============================================================================ */
+.isla-hud-silent-card {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-hud-w);
+  height: var(--notch-hud-h);
+  padding: 0 20px 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: default;
+  animation: islaDelayedFade 220ms var(--ease-fade);
+}
+
+.isla-hud-silent-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.isla-bell-svg.is-muted {
+  animation: islaBellShake 420ms var(--spring-wings);
+  transform-origin: top center;
+}
+
+.isla-bell-svg.is-unmuted {
+  animation: islaBellRing 480ms var(--spring-wings);
+  transform-origin: top center;
+}
+
+.isla-hud-silent-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.isla-hud-silent-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(235, 235, 245, 0.50);
+}
+
+.isla-hud-silent-state {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.isla-hud-silent-btn {
+  appearance: none;
+  border: none;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background: var(--isla-pill-btn-bg);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 150ms ease, transform 140ms var(--spring-size);
+}
+
+.isla-hud-silent-btn:hover {
+  background: var(--isla-pill-btn-hover);
+  transform: scale(1.04);
+}
+
+.isla-hud-silent-btn:active {
+  transform: scale(0.95);
+}
+
+/* ============================================================================
+   1:1 Clipboard Copy Toast (`hud_copy`)
+   ============================================================================ */
+.isla-hud-copy-card {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-copy-w);
+  height: var(--notch-copy-h);
+  padding: 0 18px 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  animation: islaDelayedFade 220ms var(--ease-fade);
+}
+
+.isla-hud-copy-left {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.isla-hud-copy-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.isla-hud-copy-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.isla-hud-copy-sub {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: rgba(235, 235, 245, 0.50);
+}
+
+.isla-copy-check-path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 0;
+  animation: islaDrawCheck 380ms var(--ease-radius);
+}
+
+/* ============================================================================
+   macOS Mini-App Quick Launcher (`launcher` via Right-Click on Notch)
+   ============================================================================ */
+.isla-launcher-card {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-launcher-w);
+  height: var(--notch-launcher-h);
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: default;
+  animation: islaDelayedFade 220ms var(--ease-fade);
+}
+
+.isla-app-tile {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: transform 160ms var(--spring-size), background 150ms ease;
+}
+
+.isla-app-tile:hover {
+  transform: translateY(-2px) scale(1.08);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.isla-app-icon-box {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+
+.isla-app-tile-label {
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(235, 235, 245, 0.72);
+}
+
+/* ============================================================================
+   Compact Rows, Privacy Alert, Playdeck & Connected (Locked Fixed Dimensions)
    ============================================================================ */
 .isla-compact-row {
   width: 100%;
@@ -340,10 +609,6 @@
   box-shadow: 0 0 7px rgba(10, 132, 255, 0.65);
 }
 
-/* ============================================================================
-   Privacy Active Alert Popup (Left = Sensor Icon + Text, Right = Colored Dot!)
-   Locked dimensions prevent any text jitter while expanding!
-   ============================================================================ */
 .isla-privacy-alert {
   position: absolute;
   top: 0;
@@ -362,27 +627,22 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
 }
 
 .isla-privacy-alert-icons {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-shrink: 0;
 }
 
 .isla-privacy-alert-meta {
   display: flex;
   flex-direction: column;
-  gap: 0px;
-  min-width: 0;
 }
 
 .isla-privacy-alert-title {
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: -0.01em;
   color: var(--isla-text-primary);
   white-space: nowrap;
 }
@@ -393,9 +653,6 @@
   color: var(--isla-text-secondary);
 }
 
-/* ============================================================================
-   Playdeck (LOCKED Fixed Dimensions -> ZERO Text Reflow / Jiggle!)
-   ============================================================================ */
 .isla-playdeck {
   position: absolute;
   top: 0;
@@ -579,9 +836,6 @@
   transform: none;
 }
 
-/* ============================================================================
-   Connected Bluetooth Banner (LOCKED Fixed Dimensions -> ZERO Text Jiggle!)
-   ============================================================================ */
 .isla-connected {
   position: absolute;
   top: 0;
@@ -626,9 +880,6 @@
   text-overflow: ellipsis;
 }
 
-/* ============================================================================
-   Animated Audio Waveform Equalizer
-   ============================================================================ */
 .isla-waveform {
   display: flex;
   align-items: center;
@@ -648,17 +899,9 @@
   transition: height 200ms ease;
 }
 
-.wave-bar.is-edge {
-  background: linear-gradient(180deg, #ec4899, #a855f7);
-}
-
-.wave-bar.is-mid {
-  background: linear-gradient(180deg, #f472b6, #c084fc);
-}
-
-.wave-bar.is-core {
-  background: linear-gradient(180deg, #fbcfe8, #e879f9);
-}
+.wave-bar.is-edge { background: linear-gradient(180deg, #ec4899, #a855f7); }
+.wave-bar.is-mid  { background: linear-gradient(180deg, #f472b6, #c084fc); }
+.wave-bar.is-core { background: linear-gradient(180deg, #fbcfe8, #e879f9); }
 
 .isla-waveform.is-paused .wave-bar {
   height: 3.5px !important;
@@ -673,24 +916,10 @@
 .isla-waveform.is-playing .b5 { animation: islaWaveMid  0.60s ease-in-out infinite 0.18s; }
 .isla-waveform.is-playing .b6 { animation: islaWaveEdge 0.84s ease-in-out infinite 0.28s; }
 
-@keyframes islaWaveEdge {
-  0%, 100% { height: 24%; }
-  50% { height: 68%; }
-}
+@keyframes islaWaveEdge { 0%, 100% { height: 24%; } 50% { height: 68%; } }
+@keyframes islaWaveMid  { 0%, 100% { height: 32%; } 50% { height: 88%; } }
+@keyframes islaWaveCore { 0%, 100% { height: 40%; } 50% { height: 100%; } }
 
-@keyframes islaWaveMid {
-  0%, 100% { height: 32%; }
-  50% { height: 88%; }
-}
-
-@keyframes islaWaveCore {
-  0%, 100% { height: 40%; }
-  50% { height: 100%; }
-}
-
-/* ============================================================================
-   Circular Green Battery Gauge
-   ============================================================================ */
 .isla-battery-ring {
   position: relative;
   display: flex;
@@ -699,10 +928,7 @@
   flex-shrink: 0;
 }
 
-.isla-battery-arc {
-  transition: stroke-dashoffset 450ms var(--ease-radius);
-}
-
+.isla-battery-arc { transition: stroke-dashoffset 450ms var(--ease-radius); }
 .isla-battery-label {
   position: absolute;
   color: var(--isla-battery-green);
@@ -710,28 +936,22 @@
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
+.isla-battery-ring.is-mini .isla-battery-label { font-size: 8.5px; font-weight: 700; }
+.isla-battery-ring.is-large .isla-battery-label { font-size: 12px; }
 
-.isla-battery-ring.is-mini .isla-battery-label {
-  font-size: 8.5px;
-  font-weight: 700;
+@keyframes islaPureFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes islaDelayedFade { 0%, 24% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes islaDotPop { 0% { opacity: 0; transform: scale(0.35); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes islaDrawCheck { 0% { stroke-dashoffset: 28; } 100% { stroke-dashoffset: 0; } }
+@keyframes islaBellShake {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-14deg); }
+  55% { transform: rotate(12deg); }
+  80% { transform: rotate(-6deg); }
 }
-
-.isla-battery-ring.is-large .isla-battery-label {
-  font-size: 12px;
-}
-
-/* Pure opacity keyframes (NO scale() -> ZERO DirectWrite text hinting snap/jitter!) */
-@keyframes islaPureFade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes islaDelayedFade {
-  0%, 24% { opacity: 0; }
-  100% { opacity: 1; }
-}
-
-@keyframes islaDotPop {
-  0% { opacity: 0; transform: scale(0.35); }
-  100% { opacity: 1; transform: scale(1); }
+@keyframes islaBellRing {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(16deg); }
+  45% { transform: rotate(-14deg); }
+  70% { transform: rotate(8deg); }
 }

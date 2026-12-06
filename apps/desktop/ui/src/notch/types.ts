@@ -27,7 +27,14 @@ export interface LiveOsSnapshot {
   privacy: PrivacyDotsSnapshot;
 }
 
+export type SystemHudEventPayload =
+  | { kind: "volume"; level: number; muted: boolean }
+  | { kind: "mute"; muted: boolean; level: number }
+  | { kind: "brightness"; level: number }
+  | { kind: "clipboard_copied" };
+
 export type NotchVisualState =
+  | "squish"
   | "normal"
   | "privacy"
   | "privacy_alert"
@@ -36,7 +43,20 @@ export type NotchVisualState =
   | "connect"
   | "connected"
   | "connected_right"
-  | "during_playback";
+  | "during_playback"
+  | "hud_volume"
+  | "hud_brightness"
+  | "hud_silent"
+  | "hud_copy"
+  | "launcher";
+
+export type MiniAppId =
+  | "calculator"
+  | "weather"
+  | "notes"
+  | "reminders"
+  | "calendar"
+  | "settings";
 
 export type MediaCommandPayload =
   | { action: "toggle_play_pause" }
