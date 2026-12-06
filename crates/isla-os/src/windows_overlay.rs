@@ -1,40 +1,48 @@
 //! Clean-room Win32 overlay window manager for iSla's Dynamic Notch.
 //!
-//! Solves classic Windows overlay bugs:
-//! 1. Prevents `WS_EX_TRANSPARENT` permanent lockout by polling physical cursor position
-//!    (`GetCursorPos`) against DPI-scaled Notch bounds from Rust instead of relying on DOM
-//!    `mouseenter` (which never fires while a window is click-through!).
-//! 2. Applies `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` so clicking Notch media controls never
-//!    steals focus from active games/apps and never shows a ghost window in `Alt+Tab`.
-//! 3. Detects mouse clicks outside the expanded Notch so `Playdeck` / `Connected` collapses
-//!    naturally just like iOS / macOS Dynamic Island.
+//! Capabilities:
+//! 1. Eliminates `WS_EX_TRANSPARENT` lockout via 40Hz physical `GetCursorPos` hit-testing.
+//! 2. Applies `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` and strips `WS_MINIMIZEBOX` so clicking
+//!    Notch controls never steals focus from active games/apps and stays out of `Alt+Tab`.
+//! 3. **`Win + D` (Show Desktop) Immunity:** Detects minimization or Desktop `WorkerW`/`Progman`
+//!    Z-order elevation and immediately restores the Notch to un-activated topmost visibility!
+//! 4. Detects mouse clicks outside the expanded Notch so `Playdeck` / `Connected` collapses.
 
 use core::ffi::c_void;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
-    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic,
+    IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
+    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
 };
 
 use crate::{NotchHitBounds, OverlayTickResult};
 
-/// Applies non-activating, topmost tool-window styles to the Notch HWND.
+/// Applies non-activating, un-minimizable topmost tool-window styles to the Notch HWND.
 pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
     if raw_hwnd == 0 {
         return;
     }
     unsafe {
         let hwnd = HWND(raw_hwnd as *mut c_void);
+
+        // Strip minimize/maximize capability so OS shell shortcuts avoid minimizing it
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let clean_style = style & !((WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize);
+        let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, clean_style);
+
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let desired = ex_style
+        let desired_ex = ex_style
             | (WS_EX_TOOLWINDOW.0 as isize)
             | (WS_EX_NOACTIVATE.0 as isize)
             | (WS_EX_LAYERED.0 as isize)
             | (WS_EX_TRANSPARENT.0 as isize);
-        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
+
         let _ = SetWindowPos(
             hwnd,
             HWND_TOPMOST,
@@ -42,18 +50,19 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
         );
     }
 }
 
-/// Evaluates physical cursor position against logical CSS bounds of the Notch pill/card,
-/// updates `WS_EX_TRANSPARENT` only on transitions, and reports outside mouse clicks.
+/// Evaluates physical cursor position, shields against `Win + D` Show Desktop hiding,
+/// updates `WS_EX_TRANSPARENT`, and reports outside mouse clicks.
 pub fn tick_overlay_cursor(
     raw_hwnd: isize,
     bounds: NotchHitBounds,
     currently_passthrough: bool,
     was_mouse_down: &mut bool,
+    tick_counter: &mut u32,
 ) -> OverlayTickResult {
     if raw_hwnd == 0 {
         return OverlayTickResult {
@@ -65,6 +74,34 @@ pub fn tick_overlay_cursor(
 
     unsafe {
         let hwnd = HWND(raw_hwnd as *mut c_void);
+        *tick_counter = tick_counter.wrapping_add(1);
+
+        // Shield against `Win + D` / `Win + M`:
+        // `Win + D` either minimizes windows or raises `WorkerW` / `Progman` above `HWND_TOPMOST`.
+        if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        } else if is_desktop_shell_foreground() || (*tick_counter % 12 == 0) {
+            // Re-assert HWND_TOPMOST above WorkerW immediately on Win+D and every ~300ms
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+
         let mut win_rect = RECT::default();
         let mut cursor = POINT::default();
 
@@ -79,7 +116,6 @@ pub fn tick_overlay_cursor(
         let dpi = GetDpiForWindow(hwnd);
         let scale = if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 };
 
-        // Add a 6px logical cushion around the pill so diagonal cursor approaches feel effortless
         let pad = 6.0 * scale;
         let hit_left = win_rect.left as f64 + (bounds.x * scale) - pad;
         let hit_top = win_rect.top as f64 + (bounds.y * scale) - pad;
@@ -101,7 +137,6 @@ pub fn tick_overlay_cursor(
             let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
         }
 
-        // Edge-detect primary/secondary mouse button press outside the Notch
         let left_down = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
         let right_down = (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0;
         let mouse_down = left_down || right_down;
@@ -114,4 +149,19 @@ pub fn tick_overlay_cursor(
             clicked_outside: just_pressed && !inside,
         }
     }
+}
+
+/// Returns true when the Windows Desktop host (`WorkerW` or `Progman`) is foreground (e.g. `Win + D`).
+unsafe fn is_desktop_shell_foreground() -> bool {
+    let fg = GetForegroundWindow();
+    if fg.0.is_null() {
+        return false;
+    }
+    let mut class_buf = [0u16; 32];
+    let len = GetClassNameW(fg, &mut class_buf);
+    if len <= 0 {
+        return false;
+    }
+    let name = String::from_utf16_lossy(&class_buf[..len as usize]);
+    name == "WorkerW" || name == "Progman" || name == "Shell_TrayWnd"
 }

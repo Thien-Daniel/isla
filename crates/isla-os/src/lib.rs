@@ -3,8 +3,9 @@
 //! Responsibilities:
 //! - Global shutdown hotkey (`Ctrl + Alt + Shift + F11`)
 //! - System Media Transport Controls (SMTC) listener & controls for Now Playing
-//! - True-Connected Windows Bluetooth Audio & Battery detector (`DEVPKEY_Device_IsConnected`)
-//! - Non-activating, DPI-aware Win32 Notch overlay cursor hit-testing & outside-click detector
+//! - True-Connected Windows Bluetooth Audio & Battery detector (`BTHENUM\DEV_` + active `MMDEVAPI`)
+//! - Hardware-level Privacy Indicator detector (Mic CoreAudio `eCapture` + Camera `PowerDeviceD0` + Location)
+//! - `Win + D`-immune, non-activating, DPI-aware Win32 Notch overlay cursor hit-testing
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -15,8 +16,9 @@ mod windows_bluetooth;
 mod windows_media;
 #[cfg(windows)]
 mod windows_overlay;
+#[cfg(windows)]
+mod windows_privacy;
 
-/// Canonical emergency/quick-exit shortcut requested for iSla.
 pub const GLOBAL_EXIT_HOTKEY_LABEL: &str = "Ctrl+Alt+Shift+F11";
 
 #[derive(Debug, Error)]
@@ -40,7 +42,6 @@ pub struct NotchHitBounds {
 
 impl Default for NotchHitBounds {
     fn default() -> Self {
-        // Default centered `Normal` pill (112x32) inside a 520x260 overlay window at y=6
         Self {
             x: (520.0 - 112.0) / 2.0,
             y: 6.0,
@@ -89,14 +90,26 @@ pub struct BluetoothAudioSnapshot {
     pub battery_percent: Option<u8>,
 }
 
+/// Real-time status of privacy-sensitive hardware sensors (Camera, Microphone, Location).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivacyDotsSnapshot {
+    /// Green dot (`#30D158`) — Webcam / Camera actively streaming (`PowerDeviceD0`).
+    pub camera: bool,
+    /// Orange dot (`#FF9F0A`) — Microphone actively capturing audio (`AudioSessionStateActive`).
+    pub microphone: bool,
+    /// Blue dot (`#0A84FF`) — Geolocation sensor active.
+    pub location: bool,
+}
+
 /// Combined live OS state emitted to the iSla Dynamic Notch UI.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LiveOsSnapshot {
     pub media: Option<MediaSessionSnapshot>,
     pub bluetooth: Option<BluetoothAudioSnapshot>,
+    pub privacy: PrivacyDotsSnapshot,
 }
 
-/// Privacy sensor categories represented by the 5 colored status dots on the iSla Notch.
+/// Privacy sensor categories represented by colored status dots on the iSla Notch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivacySensorKind {
@@ -107,7 +120,7 @@ pub enum PrivacySensorKind {
     BackgroundActivity,
 }
 
-/// Active privacy indicator reported by Windows CapabilityAccessManager / OS hooks.
+/// Active privacy indicator reported by OS hooks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrivacyIndicator {
     pub sensor: PrivacySensorKind,
@@ -154,15 +167,15 @@ impl Default for GlobalExitShortcut {
     }
 }
 
-/// Polls both current Windows SMTC media session and genuinely connected Bluetooth audio.
+/// Polls Windows SMTC media, genuinely connected Bluetooth earbuds, and active Privacy sensors.
 pub fn poll_live_os_state() -> LiveOsSnapshot {
     LiveOsSnapshot {
         media: poll_current_media(),
         bluetooth: poll_connected_bluetooth_audio(),
+        privacy: poll_privacy_dots(),
     }
 }
 
-/// Reads the active system media session (title, artist, timeline, artwork).
 pub fn poll_current_media() -> Option<MediaSessionSnapshot> {
     #[cfg(windows)]
     {
@@ -174,7 +187,6 @@ pub fn poll_current_media() -> Option<MediaSessionSnapshot> {
     }
 }
 
-/// Sends Play/Pause, Next, Previous, or Seek directly to the active media session.
 pub fn send_media_command(cmd: MediaControlCommand) -> Result<(), OsBridgeError> {
     #[cfg(windows)]
     {
@@ -187,7 +199,6 @@ pub fn send_media_command(cmd: MediaControlCommand) -> Result<(), OsBridgeError>
     }
 }
 
-/// Detects genuinely connected Bluetooth earbuds/headphones (`IsConnected == true`) and battery.
 pub fn poll_connected_bluetooth_audio() -> Option<BluetoothAudioSnapshot> {
     #[cfg(windows)]
     {
@@ -199,7 +210,17 @@ pub fn poll_connected_bluetooth_audio() -> Option<BluetoothAudioSnapshot> {
     }
 }
 
-/// Configures the Notch overlay HWND (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT`).
+pub fn poll_privacy_dots() -> PrivacyDotsSnapshot {
+    #[cfg(windows)]
+    {
+        windows_privacy::poll_privacy_dots()
+    }
+    #[cfg(not(windows))]
+    {
+        PrivacyDotsSnapshot::default()
+    }
+}
+
 pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
     #[cfg(windows)]
     {
@@ -211,12 +232,12 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
     }
 }
 
-/// Performs one DPI-aware Win32 cursor hit-test tick and toggles `WS_EX_TRANSPARENT` cleanly.
 pub fn tick_overlay_cursor(
     raw_hwnd: isize,
     bounds: NotchHitBounds,
     currently_passthrough: bool,
     was_mouse_down: &mut bool,
+    tick_counter: &mut u32,
 ) -> OverlayTickResult {
     #[cfg(windows)]
     {
@@ -225,11 +246,18 @@ pub fn tick_overlay_cursor(
             bounds,
             currently_passthrough,
             was_mouse_down,
+            tick_counter,
         )
     }
     #[cfg(not(windows))]
     {
-        let _ = (raw_hwnd, bounds, currently_passthrough, was_mouse_down);
+        let _ = (
+            raw_hwnd,
+            bounds,
+            currently_passthrough,
+            was_mouse_down,
+            tick_counter,
+        );
         OverlayTickResult::default()
     }
 }

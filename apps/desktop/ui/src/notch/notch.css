@@ -1,5 +1,9 @@
 /*
- * iSla Dynamic Notch Styles — Phase 1 v2 (Clean-Room Top-Anchored + Crisp Jelly Split)
+ * iSla Dynamic Notch Styles — Phase 1 v3
+ * - Real pixel border-radius (16px/17px/38px/40px) -> ZERO rectangle flash on expand!
+ * - Two-stage collapse (Expanded -> Normal center capsule -> Horizontal wing stretch!)
+ * - 1:1 Apple Dynamic Island icon & typography contrast
+ * - Live Privacy Indicator Dots (Green Camera / Orange Mic / Blue Location)
  */
 
 .isla-stage {
@@ -12,7 +16,6 @@
   padding-top: 6px;
 }
 
-/* Generous filter bounds prevent any top/bottom pill clipping */
 .isla-goo-defs {
   position: absolute;
   width: 0;
@@ -27,68 +30,94 @@
   justify-content: center;
   isolation: isolate;
   transform-origin: top center;
-  transition: transform 280ms var(--spring-morph);
+  transition: transform 260ms var(--spring-size);
 }
 
-/* Subtle tactile swell when hovering compact/idle states */
 .isla-notch-cluster.is-hovered[data-state="normal"],
+.isla-notch-cluster.is-hovered[data-state="privacy"],
 .isla-notch-cluster.is-hovered[data-state="playing"],
 .isla-notch-cluster.is-hovered[data-state="connect"] {
-  transform: scale(1.04);
+  transform: scale(1.035);
 }
 
 /* ============================================================================
-   Layer 1: Black Capsule & Jelly Split Silhouette (Top-Anchored!)
-   Gooey filter activates ONLY during dual-bubble split/merge so single-capsule
-   states render with 100% razor-sharp native vector anti-aliasing.
+   Layer 1: Obsidian Capsule & Jelly Split Silhouette
    ============================================================================ */
 .isla-jelly-backdrop {
   position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.34));
+  filter: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.42));
 }
 
 .isla-notch-cluster.use-goo .isla-jelly-backdrop {
-  filter: url(#isla-jelly-goo) drop-shadow(0 10px 24px rgba(0, 0, 0, 0.34));
+  filter: url(#isla-jelly-goo) drop-shadow(0 12px 26px rgba(0, 0, 0, 0.42));
+}
+
+.isla-pill-shape,
+.isla-pill-content {
+  width: var(--notch-normal-w);
+  height: var(--notch-normal-h);
+  border-radius: var(--notch-normal-r);
+  /* Separate smooth ease on border-radius guarantees corners stay round on every single frame! */
+  transition:
+    width 420ms var(--spring-size),
+    height 420ms var(--spring-size),
+    border-radius 340ms var(--ease-radius);
+}
+
+/* Fast Stage-1 Collapse into Normal center capsule */
+.isla-notch-cluster.is-collapsing-stage1 .isla-pill-shape,
+.isla-notch-cluster.is-collapsing-stage1 .isla-pill-content {
+  transition:
+    width 210ms var(--ease-collapse),
+    height 210ms var(--ease-collapse),
+    border-radius 200ms var(--ease-collapse);
+}
+
+/* Elastic Stage-2 Horizontal Wing Stretch out from Normal */
+.isla-notch-cluster.is-stretching-wings .isla-pill-shape,
+.isla-notch-cluster.is-stretching-wings .isla-pill-content {
+  transition:
+    width 360ms var(--spring-wings),
+    height 320ms var(--spring-wings),
+    border-radius 260ms var(--ease-radius);
 }
 
 .isla-pill-shape {
   background: var(--isla-notch-bg);
-  border-radius: 9999px;
-  width: var(--notch-normal-w);
-  height: var(--notch-normal-h);
-  transform-origin: top center;
-  transition:
-    width 440ms var(--spring-morph),
-    height 440ms var(--spring-morph),
-    border-radius 440ms var(--spring-morph);
 }
 
 .isla-bubble-shape {
   background: var(--isla-notch-bg);
-  border-radius: 9999px;
+  border-radius: var(--notch-split-bubble-r);
   width: 0px;
   height: var(--notch-compact-h);
   margin-left: 0px;
   opacity: 0;
-  transform: translateX(-18px) scale(0.45);
-  transform-origin: center center;
+  transform: translateX(-18px) scale(0.45) translateZ(0);
   transition:
-    width 480ms var(--spring-jelly),
-    height 480ms var(--spring-jelly),
-    margin-left 480ms var(--spring-jelly),
-    transform 500ms var(--spring-jelly),
-    opacity 200ms var(--ease-fade);
+    width 460ms var(--spring-jelly),
+    height 460ms var(--spring-jelly),
+    margin-left 460ms var(--spring-jelly),
+    transform 480ms var(--spring-jelly),
+    opacity 180ms var(--ease-fade);
 }
 
-/* State geometry applied identically to backdrop & interactive foreground */
+/* State geometry using EXACT pixel radii (NEVER 9999px!) */
 .isla-notch-cluster[data-state="normal"] .isla-pill-shape,
 .isla-notch-cluster[data-state="normal"] .isla-pill-content {
   width: var(--notch-normal-w);
   height: var(--notch-normal-h);
-  border-radius: 9999px;
+  border-radius: var(--notch-normal-r);
+}
+
+.isla-notch-cluster[data-state="privacy"] .isla-pill-shape,
+.isla-notch-cluster[data-state="privacy"] .isla-pill-content {
+  width: var(--notch-privacy-w);
+  height: var(--notch-privacy-h);
+  border-radius: var(--notch-privacy-r);
 }
 
 .isla-notch-cluster[data-state="playing"] .isla-pill-shape,
@@ -97,7 +126,7 @@
 .isla-notch-cluster[data-state="connect"] .isla-pill-content {
   width: var(--notch-compact-w);
   height: var(--notch-compact-h);
-  border-radius: 9999px;
+  border-radius: var(--notch-compact-r);
 }
 
 .isla-notch-cluster[data-state="playdeck"] .isla-pill-shape,
@@ -118,7 +147,7 @@
 .isla-notch-cluster[data-state="during_playback"] .isla-pill-content {
   width: var(--notch-split-pill-w);
   height: var(--notch-compact-h);
-  border-radius: 9999px;
+  border-radius: var(--notch-compact-r);
 }
 
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-shape,
@@ -126,12 +155,13 @@
   width: var(--notch-split-bubble);
   height: var(--notch-split-bubble);
   margin-left: var(--notch-split-gap);
+  border-radius: var(--notch-split-bubble-r);
   opacity: 1;
-  transform: translateX(0) scale(1);
+  transform: translateX(0) scale(1) translateZ(0);
 }
 
 /* ============================================================================
-   Layer 2: Crisp Interactive Foreground Content (Top-Anchored, Unfiltered)
+   Layer 2: Crisp Unfiltered Foreground Content
    ============================================================================ */
 .isla-foreground {
   position: absolute;
@@ -146,18 +176,17 @@
 
 .isla-pill-content {
   position: relative;
-  width: var(--notch-normal-w);
-  height: var(--notch-normal-h);
-  border-radius: 9999px;
   overflow: hidden;
   pointer-events: auto;
   cursor: pointer;
   color: var(--isla-text-primary);
-  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.11);
-  transition:
-    width 440ms var(--spring-morph),
-    height 440ms var(--spring-morph),
-    border-radius 440ms var(--spring-morph);
+  /* Ultra-subtle obsidian rim — blends seamlessly on dark bars without grey outline */
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
+}
+
+.isla-notch-cluster[data-state="playdeck"] .isla-pill-content,
+.isla-notch-cluster[data-state="connected"] .isla-pill-content {
+  box-shadow: inset 0 0 0 0.6px rgba(255, 255, 255, 0.08);
 }
 
 .isla-bubble-content {
@@ -169,7 +198,7 @@
   width: 0px;
   height: var(--notch-compact-h);
   margin-left: 0px;
-  border-radius: 9999px;
+  border-radius: var(--notch-split-bubble-r);
   opacity: 0;
   overflow: hidden;
   display: flex;
@@ -177,14 +206,14 @@
   justify-content: center;
   pointer-events: none;
   cursor: pointer;
-  transform: translateX(-18px) scale(0.45);
-  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.11);
+  transform: translateX(-18px) scale(0.45) translateZ(0);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
   transition:
-    width 480ms var(--spring-jelly),
-    height 480ms var(--spring-jelly),
-    margin-left 480ms var(--spring-jelly),
-    transform 500ms var(--spring-jelly),
-    opacity 200ms var(--ease-fade);
+    width 460ms var(--spring-jelly),
+    height 460ms var(--spring-jelly),
+    margin-left 460ms var(--spring-jelly),
+    transform 480ms var(--spring-jelly),
+    opacity 180ms var(--ease-fade);
 }
 
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-content {
@@ -192,11 +221,11 @@
 }
 
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-content:hover {
-  transform: scale(1.08);
+  transform: scale(1.08) translateZ(0);
 }
 
 /* ============================================================================
-   Compact Row Layout (Playing, Connect, During Playback left pill)
+   Compact Row Layout & Wing Reveal Animation
    ============================================================================ */
 .isla-compact-row {
   width: 100%;
@@ -204,8 +233,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px 0 7px;
-  animation: islaFadeIn 200ms var(--ease-fade);
+  padding: 0 11px 0 7px;
+  animation: islaWingReveal 240ms var(--ease-fade);
+}
+
+.isla-compact-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .isla-compact-art {
@@ -217,29 +252,71 @@
 }
 
 /* ============================================================================
-   Playdeck (Expanded Media Card — 1:1 + Idle Fallback)
+   Privacy Indicator Dots (Camera Green, Mic Orange, Location Blue)
+   ============================================================================ */
+.isla-privacy-only-row {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 12px;
+  animation: islaWingReveal 220ms var(--ease-fade);
+}
+
+.isla-privacy-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.isla-pdot {
+  width: 7.5px;
+  height: 7.5px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  animation: islaDotPop 260ms var(--spring-wings);
+}
+
+.isla-pdot.is-camera {
+  background: var(--isla-dot-camera);
+  box-shadow: 0 0 6px rgba(48, 209, 88, 0.65);
+}
+
+.isla-pdot.is-mic {
+  background: var(--isla-dot-mic);
+  box-shadow: 0 0 6px rgba(255, 159, 10, 0.65);
+}
+
+.isla-pdot.is-location {
+  background: var(--isla-dot-location);
+  box-shadow: 0 0 6px rgba(10, 132, 255, 0.65);
+}
+
+/* ============================================================================
+   Playdeck (Expanded Media Card — 1:1 Contrast & Proportions)
    ============================================================================ */
 .isla-playdeck {
   width: 100%;
   height: 100%;
-  padding: 18px 20px 14px;
+  padding: 19px 22px 15px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaFadeIn 240ms var(--ease-fade);
+  animation: islaFadeIn 220ms var(--ease-fade);
 }
 
 .isla-playdeck-top {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
 }
 
 .isla-playdeck-art {
   width: 52px;
   height: 52px;
-  border-radius: 12px;
+  border-radius: 11.5px;
   object-fit: cover;
   flex-shrink: 0;
   background: #1c1c1e;
@@ -256,7 +333,8 @@
 .isla-playdeck-title {
   font-size: 15px;
   font-weight: 600;
-  line-height: 1.25;
+  letter-spacing: -0.01em;
+  line-height: 1.22;
   color: var(--isla-text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -266,18 +344,28 @@
 .isla-playdeck-artist {
   font-size: 13px;
   font-weight: 400;
-  line-height: 1.25;
+  line-height: 1.22;
   color: var(--isla-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* Glossy directional silver-rim waveform badge matching spec's `Icon` */
 .isla-playdeck-icon-ring {
+  position: relative;
   width: 34px;
   height: 34px;
-  border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 17px;
+  background:
+    linear-gradient(#050506, #050506) padding-box,
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.34) 0%,
+      rgba(255, 255, 255, 0.07) 50%,
+      rgba(255, 255, 255, 0.26) 100%
+    ) border-box;
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -295,9 +383,9 @@
 .isla-time {
   font-size: 11px;
   font-weight: 500;
-  color: var(--isla-text-secondary);
+  color: var(--isla-text-tertiary);
   font-variant-numeric: tabular-nums;
-  min-width: 32px;
+  min-width: 31px;
 }
 
 .isla-time.is-end {
@@ -314,31 +402,32 @@
 
 .isla-scrub-track {
   width: 100%;
-  height: 4px;
-  border-radius: 999px;
+  height: 4.5px;
+  border-radius: 4px;
   background: var(--isla-track-bg);
   overflow: hidden;
   transition: height 150ms ease;
 }
 
 .isla-scrub-hit:hover .isla-scrub-track {
-  height: 6px;
+  height: 6.5px;
 }
 
 .isla-scrub-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--isla-track-fill);
   transition: width 120ms linear;
 }
 
+/* Transport Controls with authentic Apple opacity hierarchy */
 .isla-playdeck-controls {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 28px;
-  padding-top: 2px;
+  padding-top: 1px;
 }
 
 .isla-ctrl-btn {
@@ -350,13 +439,34 @@
   align-items: center;
   justify-content: center;
   padding: 4px;
-  border-radius: 999px;
+  border-radius: 14px;
   cursor: pointer;
-  transition: transform 140ms var(--spring-morph), opacity 140ms ease;
+  transition: transform 140ms var(--spring-size), opacity 140ms ease, color 140ms ease;
+}
+
+/* Prev / Next: slightly softer 86% white, crisp 100% on hover */
+.isla-ctrl-btn.is-secondary {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+/* Center Play / Pause: 100% pure bright white hero button */
+.isla-ctrl-btn.is-hero {
+  color: #ffffff;
+}
+
+/* AirPlay: subtle 68% secondary icon on right, brightens when BT active or hovered */
+.isla-airplay-btn {
+  position: absolute;
+  right: 0px;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.isla-airplay-btn.is-bt-active {
+  color: rgba(255, 255, 255, 0.92);
 }
 
 .isla-ctrl-btn:hover {
-  opacity: 0.85;
+  color: #ffffff;
   transform: scale(1.08);
 }
 
@@ -365,15 +475,9 @@
 }
 
 .isla-ctrl-btn:disabled {
-  opacity: 0.35;
+  opacity: 0.30;
   cursor: default;
   transform: none;
-}
-
-.isla-airplay-btn {
-  position: absolute;
-  right: 2px;
-  color: var(--isla-text-primary);
 }
 
 /* ============================================================================
@@ -386,7 +490,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  animation: islaFadeIn 220ms var(--ease-fade);
+  animation: islaFadeIn 210ms var(--ease-fade);
 }
 
 .isla-connected-left {
@@ -406,12 +510,13 @@
 .isla-connected-sub {
   font-size: 12px;
   font-weight: 500;
-  color: var(--isla-text-secondary);
+  color: rgba(235, 235, 245, 0.50);
 }
 
 .isla-connected-name {
   font-size: 14.5px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--isla-text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -419,47 +524,64 @@
 }
 
 /* ============================================================================
-   Animated Audio Waveform Equalizer (6 bars, pink -> violet gradient)
+   Animated Audio Waveform Equalizer (6 bars with bright center luminance)
    ============================================================================ */
 .isla-waveform {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  height: 18px;
+  height: 16px;
 }
 
 .isla-waveform.is-compact {
   height: 14px;
-  gap: 1.5px;
+  gap: 1.6px;
 }
 
 .wave-bar {
-  width: 2.2px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, var(--isla-wave-start), var(--isla-wave-mid), var(--isla-wave-end));
+  width: 2px;
+  border-radius: 2px;
   transition: height 200ms ease;
 }
 
-.isla-waveform.is-compact .wave-bar {
-  width: 2px;
+.wave-bar.is-edge {
+  background: linear-gradient(180deg, #ec4899, #a855f7);
+}
+
+.wave-bar.is-mid {
+  background: linear-gradient(180deg, #f472b6, #c084fc);
+}
+
+.wave-bar.is-core {
+  background: linear-gradient(180deg, #fbcfe8, #e879f9);
 }
 
 .isla-waveform.is-paused .wave-bar {
-  height: 4px !important;
+  height: 3.5px !important;
   animation: none !important;
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
-.isla-waveform.is-playing .b1 { animation: islaWave 0.78s ease-in-out infinite 0.00s; }
-.isla-waveform.is-playing .b2 { animation: islaWave 0.64s ease-in-out infinite 0.12s; }
-.isla-waveform.is-playing .b3 { animation: islaWave 0.56s ease-in-out infinite 0.24s; }
-.isla-waveform.is-playing .b4 { animation: islaWave 0.70s ease-in-out infinite 0.08s; }
-.isla-waveform.is-playing .b5 { animation: islaWave 0.60s ease-in-out infinite 0.18s; }
-.isla-waveform.is-playing .b6 { animation: islaWave 0.82s ease-in-out infinite 0.30s; }
+.isla-waveform.is-playing .b1 { animation: islaWaveEdge 0.80s ease-in-out infinite 0.00s; }
+.isla-waveform.is-playing .b2 { animation: islaWaveMid  0.64s ease-in-out infinite 0.12s; }
+.isla-waveform.is-playing .b3 { animation: islaWaveCore 0.56s ease-in-out infinite 0.22s; }
+.isla-waveform.is-playing .b4 { animation: islaWaveCore 0.68s ease-in-out infinite 0.08s; }
+.isla-waveform.is-playing .b5 { animation: islaWaveMid  0.60s ease-in-out infinite 0.18s; }
+.isla-waveform.is-playing .b6 { animation: islaWaveEdge 0.84s ease-in-out infinite 0.28s; }
 
-@keyframes islaWave {
-  0%, 100% { height: 28%; }
+@keyframes islaWaveEdge {
+  0%, 100% { height: 24%; }
+  50% { height: 68%; }
+}
+
+@keyframes islaWaveMid {
+  0%, 100% { height: 32%; }
+  50% { height: 88%; }
+}
+
+@keyframes islaWaveCore {
+  0%, 100% { height: 40%; }
   50% { height: 100%; }
 }
 
@@ -475,19 +597,20 @@
 }
 
 .isla-battery-arc {
-  transition: stroke-dashoffset 450ms var(--spring-morph);
+  transition: stroke-dashoffset 450ms var(--ease-radius);
 }
 
 .isla-battery-label {
   position: absolute;
   color: var(--isla-battery-green);
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
 .isla-battery-ring.is-mini .isla-battery-label {
   font-size: 8.5px;
+  font-weight: 700;
 }
 
 .isla-battery-ring.is-large .isla-battery-label {
@@ -500,6 +623,28 @@
     transform: scale(0.96);
   }
   to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes islaWingReveal {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes islaDotPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  100% {
     opacity: 1;
     transform: scale(1);
   }

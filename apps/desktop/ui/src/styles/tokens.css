@@ -1,43 +1,56 @@
 /*
- * iSla Design Tokens — Phase 1 (Media & Bluetooth Spec 1:1)
- * Calibrated directly from `design/phase1-notch/media-and-bluetooth-spec.png`
+ * iSla Design Tokens — Phase 1 v3 (Exact Pixel Radii, Zero Rectangle Flash, 1:1 Contrast)
  */
 
 :root {
   --isla-notch-bg: #000000;
-  --isla-surface-glass: rgba(24, 24, 26, 0.84);
+  --isla-surface-glass: rgba(24, 24, 26, 0.86);
   --isla-text-primary: #ffffff;
-  --isla-text-secondary: #8e8e93;
-  --isla-track-bg: #3a3a3c;
-  --isla-track-fill: #e5e5ea;
+  --isla-text-secondary: rgba(235, 235, 245, 0.54);
+  --isla-text-tertiary: rgba(235, 235, 245, 0.45);
+  --isla-track-bg: rgba(255, 255, 255, 0.20);
+  --isla-track-fill: rgba(255, 255, 255, 0.90);
+
   --isla-battery-green: #30d158;
-  --isla-battery-track: rgba(48, 209, 88, 0.24);
-  --isla-wave-start: #f472b6;
-  --isla-wave-mid: #e879f9;
-  --isla-wave-end: #a855f7;
+  --isla-battery-track: rgba(48, 209, 88, 0.22);
 
-  /* 1:1 Dynamic Notch state dimensions */
-  --notch-normal-w: 112px;
+  /* Privacy Indicator Dot Colors (1:1 iOS & iSla Brand) */
+  --isla-dot-camera: #30d158;
+  --isla-dot-mic: #ff9f0a;
+  --isla-dot-location: #0a84ff;
+
+  /* 1:1 Dynamic Notch dimensions & REAL pixel radii (NEVER 9999px!) */
+  --notch-normal-w: 114px;
   --notch-normal-h: 32px;
+  --notch-normal-r: 16px;
 
-  --notch-compact-w: 214px;
+  --notch-privacy-w: 152px;
+  --notch-privacy-h: 32px;
+  --notch-privacy-r: 16px;
+
+  --notch-compact-w: 218px;
   --notch-compact-h: 34px;
+  --notch-compact-r: 17px;
 
-  --notch-split-pill-w: 172px;
+  --notch-split-pill-w: 174px;
   --notch-split-bubble: 34px;
+  --notch-split-bubble-r: 17px;
   --notch-split-gap: 9px;
 
   --notch-playdeck-w: 356px;
-  --notch-playdeck-h: 162px;
+  --notch-playdeck-h: 164px;
   --notch-playdeck-r: 38px;
 
   --notch-connected-w: 356px;
   --notch-connected-h: 80px;
   --notch-connected-r: 40px;
 
-  /* Apple-grade elastic spring curves */
-  --spring-morph: cubic-bezier(0.32, 1.26, 0.46, 1);
-  --spring-jelly: cubic-bezier(0.34, 1.48, 0.52, 1);
+  /* Motion curves: spring for size, smooth non-overshoot for corner radius! */
+  --spring-size: cubic-bezier(0.32, 1.22, 0.48, 1);
+  --spring-wings: cubic-bezier(0.28, 1.32, 0.46, 1);
+  --spring-jelly: cubic-bezier(0.34, 1.44, 0.52, 1);
+  --ease-radius: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-collapse: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-fade: cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
@@ -57,7 +70,7 @@ body,
   background: transparent;
   overflow: hidden;
   user-select: none;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI",
-    Inter, system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable",
+    "Segoe UI", Inter, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }

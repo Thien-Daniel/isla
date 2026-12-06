@@ -1,7 +1,9 @@
 import { Show } from "solid-js";
+import { PrivacyDotsSnapshot } from "./types";
 
 /**
- * AirPods / Earbuds crisp white silhouette icon matching the iSla spec.
+ * 2-tone shaded AirPods / Earbuds icon matching the subtle depth in the user's spec:
+ * left earbud in soft silver (#C7C7CC) slightly behind, right earbud in crisp white (#FFFFFF).
  */
 export function EarbudsIcon(props: { size?: number }) {
   const size = () => props.size ?? 22;
@@ -14,27 +16,27 @@ export function EarbudsIcon(props: { size?: number }) {
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      {/* Left earbud */}
+      {/* Left earbud (subtle cool silver depth) */}
       <path
-        d="M11.6 7.5C8.5 7.5 6.2 9.9 6.2 13.1C6.2 15.6 7.6 17.5 9.6 18.2V27.6C9.6 28.6 10.4 29.4 11.4 29.4C12.4 29.4 13.2 28.6 13.2 27.6V18.1C15.1 17.4 16.5 15.5 16.5 13.1C16.5 9.9 14.5 7.5 11.6 7.5Z"
-        fill="#FFFFFF"
+        d="M12.2 7.8C9.0 7.8 6.6 10.2 6.6 13.4C6.6 15.8 7.9 17.7 9.9 18.4V27.4C9.9 28.4 10.7 29.2 11.7 29.2C12.7 29.2 13.5 28.4 13.5 27.4V18.3C15.3 17.5 16.6 15.7 16.6 13.4C16.6 10.2 14.8 7.8 12.2 7.8Z"
+        fill="#C7C7CC"
       />
-      <ellipse cx="13.8" cy="12.6" rx="1.2" ry="1.8" fill="#1C1C1E" />
-      <rect x="10.7" y="21.5" width="1.2" height="4.2" rx="0.6" fill="#D1D1D6" />
+      <ellipse cx="14.1" cy="12.8" rx="1.15" ry="1.75" fill="#141416" />
+      <rect x="11.1" y="21.8" width="1.1" height="4.0" rx="0.55" fill="#8E8E93" />
 
-      {/* Right earbud */}
+      {/* Right earbud (crisp foreground white) */}
       <path
-        d="M24.4 7.5C27.5 7.5 29.8 9.9 29.8 13.1C29.8 15.6 28.4 17.5 26.4 18.2V27.6C26.4 28.6 25.6 29.4 24.6 29.4C23.6 29.4 22.8 28.6 22.8 27.6V18.1C20.9 17.4 19.5 15.5 19.5 13.1C19.5 9.9 21.5 7.5 24.4 7.5Z"
+        d="M23.8 7.2C27.0 7.2 29.4 9.6 29.4 12.8C29.4 15.2 28.1 17.1 26.1 17.8V27.4C26.1 28.4 25.3 29.2 24.3 29.2C23.3 29.2 22.5 28.4 22.5 27.4V17.7C20.7 16.9 19.4 15.1 19.4 12.8C19.4 9.6 21.2 7.2 23.8 7.2Z"
         fill="#FFFFFF"
       />
-      <ellipse cx="22.2" cy="12.6" rx="1.2" ry="1.8" fill="#1C1C1E" />
-      <rect x="24.1" y="21.5" width="1.2" height="4.2" rx="0.6" fill="#D1D1D6" />
+      <ellipse cx="21.9" cy="12.3" rx="1.2" ry="1.8" fill="#141416" />
+      <rect x="23.8" y="21.5" width="1.1" height="4.2" rx="0.55" fill="#D1D1D6" />
     </svg>
   );
 }
 
 /**
- * 6-bar animated colorful pink/violet audio waveform matching Playing & Playdeck Icon.
+ * 6-bar animated colorful pink/lavender audio waveform matching Playing & Playdeck Icon.
  */
 export function AudioWaveform(props: { playing: boolean; compact?: boolean }) {
   return (
@@ -44,13 +46,44 @@ export function AudioWaveform(props: { playing: boolean; compact?: boolean }) {
       }`}
       aria-hidden="true"
     >
-      <span class="wave-bar b1" />
-      <span class="wave-bar b2" />
-      <span class="wave-bar b3" />
-      <span class="wave-bar b4" />
-      <span class="wave-bar b5" />
-      <span class="wave-bar b6" />
+      <span class="wave-bar b1 is-edge" />
+      <span class="wave-bar b2 is-mid" />
+      <span class="wave-bar b3 is-core" />
+      <span class="wave-bar b4 is-core" />
+      <span class="wave-bar b5 is-mid" />
+      <span class="wave-bar b6 is-edge" />
     </div>
+  );
+}
+
+/**
+ * Live Privacy Indicator Dots (Green = Camera, Orange = Mic, Blue = Location).
+ */
+export function PrivacyDots(props: { privacy: PrivacyDotsSnapshot }) {
+  const summary = () => {
+    const active: string[] = [];
+    if (props.privacy.camera) active.push("Camera");
+    if (props.privacy.microphone) active.push("Microphone");
+    if (props.privacy.location) active.push("Location");
+    return active.length > 0 ? `${active.join(" & ")} in use` : "";
+  };
+
+  return (
+    <Show
+      when={props.privacy.camera || props.privacy.microphone || props.privacy.location}
+    >
+      <div class="isla-privacy-dots" title={summary()} aria-label={summary()}>
+        <Show when={props.privacy.location}>
+          <span class="isla-pdot is-location" />
+        </Show>
+        <Show when={props.privacy.microphone}>
+          <span class="isla-pdot is-mic" />
+        </Show>
+        <Show when={props.privacy.camera}>
+          <span class="isla-pdot is-camera" />
+        </Show>
+      </div>
+    </Show>
   );
 }
 
@@ -61,7 +94,7 @@ export function BatteryRing(props: { percent: number; size: "mini" | "large" }) 
   const clamped = () => Math.max(0, Math.min(100, Math.round(props.percent)));
   const isLarge = () => props.size === "large";
   const px = () => (isLarge() ? 48 : 22);
-  const stroke = () => (isLarge() ? 4 : 2.3);
+  const stroke = () => (isLarge() ? 4.2 : 2.4);
   const radius = () => (px() - stroke()) / 2;
   const circumference = () => 2 * Math.PI * radius();
   const dashOffset = () => circumference() * (1 - clamped() / 100);
@@ -103,58 +136,63 @@ export function BatteryRing(props: { percent: number; size: "mini" | "large" }) 
   );
 }
 
+/** Compact touching double-left triangles matching iOS SF Symbol `backward.fill`. */
 export function PrevIcon() {
   return (
-    <svg width="24" height="20" viewBox="0 0 24 20" fill="currentColor" aria-hidden="true">
-      <path d="M11.6 10.8L20.4 16.2C21.1 16.6 22 16.1 22 15.3V4.7C22 3.9 21.1 3.4 20.4 3.8L11.6 9.2C11 9.6 11 10.4 11.6 10.8Z" />
-      <path d="M2.4 10.8L11.2 16.2C11.9 16.6 12.8 16.1 12.8 15.3V4.7C12.8 3.9 11.9 3.4 11.2 3.8L2.4 9.2C1.8 9.6 1.8 10.4 2.4 10.8Z" />
+    <svg width="22" height="16" viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
+      <path d="M10.4 8.75L18.9 14.1C19.65 14.58 20.6 14.04 20.6 13.15V2.85C20.6 1.96 19.65 1.42 18.9 1.9L10.4 7.25C9.75 7.66 9.75 8.34 10.4 8.75Z" />
+      <path d="M1.4 8.75L9.9 14.1C10.65 14.58 11.6 14.04 11.6 13.15V2.85C11.6 1.96 10.65 1.42 9.9 1.9L1.4 7.25C0.75 7.66 0.75 8.34 1.4 8.75Z" />
     </svg>
   );
 }
 
+/** Compact touching double-right triangles matching iOS SF Symbol `forward.fill`. */
 export function NextIcon() {
   return (
-    <svg width="24" height="20" viewBox="0 0 24 20" fill="currentColor" aria-hidden="true">
-      <path d="M12.4 9.2L3.6 3.8C2.9 3.4 2 3.9 2 4.7V15.3C2 16.1 2.9 16.6 3.6 16.2L12.4 10.8C13 10.4 13 9.6 12.4 9.2Z" />
-      <path d="M21.6 9.2L12.8 3.8C12.1 3.4 11.2 3.9 11.2 4.7V15.3C11.2 16.1 12.1 16.6 12.8 16.2L21.6 10.8C22.2 10.4 22.2 9.6 21.6 9.2Z" />
+    <svg width="22" height="16" viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
+      <path d="M11.6 7.25L3.1 1.9C2.35 1.42 1.4 1.96 1.4 2.85V13.15C1.4 14.04 2.35 14.58 3.1 14.1L11.6 8.75C12.25 8.34 12.25 7.66 11.6 7.25Z" />
+      <path d="M20.6 7.25L12.1 1.9C11.35 1.42 10.4 1.96 10.4 2.85V13.15C10.4 14.04 11.35 14.58 12.1 14.1L20.6 8.75C21.25 8.34 21.25 7.66 20.6 7.25Z" />
     </svg>
   );
 }
 
+/** Prominent hero Play icon (`play.fill`). */
 export function PlayIcon() {
   return (
     <svg width="22" height="24" viewBox="0 0 22 24" fill="currentColor" aria-hidden="true">
-      <path d="M4.2 2.4C3 1.7 1.5 2.6 1.5 4V20C1.5 21.4 3 22.3 4.2 21.6L18.4 13.6C19.6 12.9 19.6 11.1 18.4 10.4L4.2 2.4Z" />
+      <path d="M4.2 2.2C3.0 1.5 1.5 2.36 1.5 3.76V20.24C1.5 21.64 3.0 22.5 4.2 21.8L18.8 13.56C20.0 12.88 20.0 11.12 18.8 10.44L4.2 2.2Z" />
     </svg>
   );
 }
 
+/** Prominent hero Pause icon (`pause.fill`). */
 export function PauseIcon() {
   return (
     <svg width="20" height="22" viewBox="0 0 20 22" fill="currentColor" aria-hidden="true">
-      <rect x="2.5" y="2" width="5.2" height="18" rx="2.2" />
-      <rect x="12.3" y="2" width="5.2" height="18" rx="2.2" />
+      <rect x="2.6" y="2" width="5.2" height="18" rx="2.2" />
+      <rect x="12.2" y="2" width="5.2" height="18" rx="2.2" />
     </svg>
   );
 }
 
+/** Authentic AirPlay / Audio Route icon (`airplayaudio`). */
 export function AirPlayIcon() {
   return (
     <svg
-      width="20"
-      height="20"
+      width="19"
+      height="19"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      stroke-width="1.9"
+      stroke-width="1.75"
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"
     >
-      <path d="M5 17A9 9 0 1 1 19 17" />
-      <path d="M8.2 14.8A5.2 5.2 0 1 1 15.8 14.8" />
-      <circle cx="12" cy="11.5" r="1.4" fill="currentColor" stroke="none" />
-      <path d="M12 15.6L16.4 21H7.6L12 15.6Z" fill="currentColor" stroke="none" />
+      <path d="M5.2 16.8A8.8 8.8 0 1 1 18.8 16.8" />
+      <path d="M8.3 14.5A5.1 5.1 0 1 1 15.7 14.5" />
+      <circle cx="12" cy="11.2" r="1.35" fill="currentColor" stroke="none" />
+      <path d="M12 15.4L16.3 20.8H7.7L12 15.4Z" fill="currentColor" stroke="none" />
     </svg>
   );
 }

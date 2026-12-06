@@ -15,13 +15,21 @@ export interface BluetoothAudioSnapshot {
   battery_percent: number | null;
 }
 
+export interface PrivacyDotsSnapshot {
+  camera: boolean;
+  microphone: boolean;
+  location: boolean;
+}
+
 export interface LiveOsSnapshot {
   media: MediaSessionSnapshot | null;
   bluetooth: BluetoothAudioSnapshot | null;
+  privacy: PrivacyDotsSnapshot;
 }
 
 export type NotchVisualState =
   | "normal"
+  | "privacy"
   | "playing"
   | "playdeck"
   | "connect"

@@ -10,6 +10,7 @@ import {
   PauseIcon,
   PlayIcon,
   PrevIcon,
+  PrivacyDots,
 } from "./icons";
 import {
   BluetoothAudioSnapshot,
@@ -17,6 +18,7 @@ import {
   MediaCommandPayload,
   MediaSessionSnapshot,
   NotchVisualState,
+  PrivacyDotsSnapshot,
   formatElapsed,
   formatRemaining,
 } from "./types";
@@ -26,7 +28,6 @@ const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in windo
 
 const DEFAULT_ARTWORK = "/isla-icon.png";
 
-/** Idle placeholder shown when user clicks the `Normal` Notch while nothing is playing yet. */
 const IDLE_PLAYDECK_MEDIA: MediaSessionSnapshot = {
   app_id: "isla.idle",
   title: "Not Playing",
@@ -38,7 +39,6 @@ const IDLE_PLAYDECK_MEDIA: MediaSessionSnapshot = {
   artwork_data_url: DEFAULT_ARTWORK,
 };
 
-/** Preview data used ONLY in standalone browser dev (`npm run dev` outside Tauri). */
 const DEV_DEMO_MEDIA: MediaSessionSnapshot = {
   app_id: "demo.isla",
   title: "iSla",
@@ -51,9 +51,9 @@ const DEV_DEMO_MEDIA: MediaSessionSnapshot = {
 };
 
 const DEV_DEMO_BLUETOOTH: BluetoothAudioSnapshot = {
-  device_name: "Redmi Bud 6 Play",
+  device_name: "Redmi Buds 6 Play",
   connected: true,
-  battery_percent: 75,
+  battery_percent: 90,
 };
 
 export function NotchShell() {
@@ -63,45 +63,98 @@ export function NotchShell() {
   const [bluetooth, setBluetooth] = createSignal<BluetoothAudioSnapshot | null>(
     IS_TAURI ? null : DEV_DEMO_BLUETOOTH
   );
+  const [privacy, setPrivacy] = createSignal<PrivacyDotsSnapshot>({
+    camera: false,
+    microphone: false,
+    location: false,
+  });
+
   const [expandedTarget, setExpandedTarget] = createSignal<"none" | "playdeck" | "connected">("none");
+  // Two-stage collapse: Stage 1 shrinks into `Normal` center capsule (210ms), Stage 2 stretches wings outward!
+  const [collapsingStage1, setCollapsingStage1] = createSignal(false);
+  const [stretchingWings, setStretchingWings] = createSignal(false);
   const [hovered, setHovered] = createSignal(false);
   const [useGoo, setUseGoo] = createSignal(false);
   const [localPosition, setLocalPosition] = createSignal(0);
 
   let clusterRef: HTMLDivElement | undefined;
   let btToastTimer: number | undefined;
+  let collapseTimer1: number | undefined;
+  let collapseTimer2: number | undefined;
   let gooOffTimer: number | undefined;
   let boundsRafId = 0;
-  let lastBtConnected = false;
+  let lastBtDeviceKey = "";
 
-  // Compute canonical 1:1 visual state from live OS signals + user expansion
-  const visualState = createMemo<NotchVisualState>(() => {
+  const hasAnyPrivacy = createMemo(() => {
+    const p = privacy();
+    return p.camera || p.microphone || p.location;
+  });
+
+  const underlyingCompactState = createMemo<NotchVisualState>(() => {
     const m = media();
     const bt = bluetooth();
-    const expanded = expandedTarget();
-
-    if (expanded === "playdeck") return "playdeck";
-    if (expanded === "connected" && bt?.connected) return "connected";
-
     if (m && bt?.connected) return "during_playback";
     if (m) return "playing";
     if (bt?.connected) return "connect";
+    if (hasAnyPrivacy()) return "privacy";
     return "normal";
   });
 
-  // Enable liquid SVG gooey filter ONLY during dual-bubble Jelly Split & its 520ms morph transitions
+  const visualState = createMemo<NotchVisualState>(() => {
+    if (collapsingStage1()) return "normal";
+    const expanded = expandedTarget();
+    if (expanded === "playdeck") return "playdeck";
+    if (expanded === "connected" && bluetooth()?.connected) return "connected";
+    return underlyingCompactState();
+  });
+
+  /**
+   * Collapses an expanded card (`Playdeck` or `Connected`):
+   * If a compact activity (`Playing`, `Connect`, `During Playback`, `Privacy`) is active underneath,
+   * first shrinks cleanly into `Normal` (210ms), then stretches both wings outward (360ms) to reveal
+   * the album banner on the left and waveform / battery / privacy dots on the right!
+   */
+  function collapseExpanded() {
+    if (expandedTarget() === "none") return;
+    window.clearTimeout(collapseTimer1);
+    window.clearTimeout(collapseTimer2);
+
+    const targetAfter = underlyingCompactState();
+    setExpandedTarget("none");
+
+    if (targetAfter !== "normal") {
+      setCollapsingStage1(true);
+      setStretchingWings(false);
+      collapseTimer1 = window.setTimeout(() => {
+        setCollapsingStage1(false);
+        setStretchingWings(true);
+        collapseTimer2 = window.setTimeout(() => {
+          setStretchingWings(false);
+        }, 380);
+      }, 210);
+    }
+  }
+
+  function openExpanded(target: "playdeck" | "connected") {
+    window.clearTimeout(collapseTimer1);
+    window.clearTimeout(collapseTimer2);
+    setCollapsingStage1(false);
+    setStretchingWings(false);
+    setExpandedTarget(target);
+  }
+
+  // Enable liquid SVG gooey filter ONLY during dual-bubble Jelly Split & its morph transitions
   createEffect(() => {
     const state = visualState();
     window.clearTimeout(gooOffTimer);
     if (state === "during_playback") {
       setUseGoo(true);
     } else if (useGoo()) {
-      gooOffTimer = window.setTimeout(() => setUseGoo(false), 540);
+      gooOffTimer = window.setTimeout(() => setUseGoo(false), 520);
     }
   });
 
-  // Continuously sync exact Notch bounding rect to Rust's Win32 `GetCursorPos` hit-tester
-  function syncBoundsForDuration(durationMs = 560) {
+  function syncBoundsForDuration(durationMs = 640) {
     if (!IS_TAURI) return;
     window.cancelAnimationFrame(boundsRafId);
     const start = performance.now();
@@ -124,10 +177,9 @@ export function NotchShell() {
   }
 
   createEffect(() => {
-    // Trigger bounds sync whenever visual state or hover swell changes
     visualState();
     hovered();
-    syncBoundsForDuration(580);
+    syncBoundsForDuration(650);
   });
 
   createEffect(() => {
@@ -136,7 +188,7 @@ export function NotchShell() {
   });
 
   onMount(() => {
-    syncBoundsForDuration(300);
+    syncBoundsForDuration(350);
 
     const tick = window.setInterval(() => {
       const m = media();
@@ -150,20 +202,25 @@ export function NotchShell() {
 
     const applySnapshot = (snap: LiveOsSnapshot) => {
       setMedia(snap.media);
-      const nowConnected = Boolean(snap.bluetooth?.connected);
-      setBluetooth(snap.bluetooth);
+      setPrivacy(snap.privacy ?? { camera: false, microphone: false, location: false });
 
-      // Auto-pop "Connected" AirPods-style banner for 3.5s ONLY when earbuds newly connect
-      if (nowConnected && !lastBtConnected) {
-        setExpandedTarget("connected");
+      const bt = snap.bluetooth;
+      const nowKey = bt?.connected ? bt.device_name : "";
+      setBluetooth(bt);
+
+      // Pop open "Connected — <Device Name>" banner for 3.6s whenever a Bluetooth audio device connects!
+      if (nowKey && nowKey !== lastBtDeviceKey) {
+        openExpanded("connected");
         window.clearTimeout(btToastTimer);
         btToastTimer = window.setTimeout(() => {
-          setExpandedTarget((cur) => (cur === "connected" ? "none" : cur));
-        }, 3500);
-      } else if (!nowConnected && expandedTarget() === "connected") {
+          if (expandedTarget() === "connected") {
+            collapseExpanded();
+          }
+        }, 3600);
+      } else if (!nowKey && expandedTarget() === "connected") {
         setExpandedTarget("none");
       }
-      lastBtConnected = nowConnected;
+      lastBtDeviceKey = nowKey;
     };
 
     invoke<LiveOsSnapshot>("get_live_state").then(applySnapshot).catch(() => {});
@@ -177,17 +234,16 @@ export function NotchShell() {
       .then((fn) => cleanups.push(fn))
       .catch(() => {});
 
-    // Automatically collapse Playdeck / Connected when user clicks anywhere outside on Windows!
     listen("isla://outside-click", () => {
-      if (expandedTarget() !== "none") {
-        setExpandedTarget("none");
-      }
+      collapseExpanded();
     })
       .then((fn) => cleanups.push(fn))
       .catch(() => {});
 
     onCleanup(() => {
       window.clearTimeout(btToastTimer);
+      window.clearTimeout(collapseTimer1);
+      window.clearTimeout(collapseTimer2);
       window.clearTimeout(gooOffTimer);
       window.cancelAnimationFrame(boundsRafId);
       cleanups.forEach((fn) => fn());
@@ -219,19 +275,24 @@ export function NotchShell() {
 
   function handlePillClick() {
     const state = visualState();
-    if (state === "normal" || state === "playing" || state === "during_playback") {
-      setExpandedTarget("playdeck");
+    if (
+      state === "normal" ||
+      state === "privacy" ||
+      state === "playing" ||
+      state === "during_playback"
+    ) {
+      openExpanded("playdeck");
     } else if (state === "connect") {
-      setExpandedTarget("connected");
+      openExpanded("connected");
     } else if (state === "connected") {
-      setExpandedTarget("none");
+      collapseExpanded();
     }
   }
 
   function handleBubbleClick(e: MouseEvent) {
     e.stopPropagation();
     if (bluetooth()?.connected) {
-      setExpandedTarget("connected");
+      openExpanded("connected");
     }
   }
 
@@ -260,12 +321,11 @@ export function NotchShell() {
       class="isla-stage"
       data-component="isla-notch-shell"
       onClick={(e) => {
-        if (e.target === e.currentTarget && expandedTarget() !== "none") {
-          setExpandedTarget("none");
+        if (e.target === e.currentTarget) {
+          collapseExpanded();
         }
       }}
     >
-      {/* Generous filter region prevents any edge clipping during liquid jelly split/merge */}
       <svg class="isla-goo-defs" aria-hidden="true">
         <defs>
           <filter
@@ -290,18 +350,26 @@ export function NotchShell() {
 
       <div
         ref={clusterRef}
-        class={`isla-notch-cluster ${hovered() ? "is-hovered" : ""} ${useGoo() ? "use-goo" : ""}`}
+        class={[
+          "isla-notch-cluster",
+          hovered() ? "is-hovered" : "",
+          useGoo() ? "use-goo" : "",
+          collapsingStage1() ? "is-collapsing-stage1" : "",
+          stretchingWings() ? "is-stretching-wings" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         data-state={visualState()}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
-        {/* Layer 1: Top-Anchored Black Capsule & Jelly Silhouette */}
+        {/* Layer 1: Obsidian Capsule & Jelly Silhouette */}
         <div class="isla-jelly-backdrop" aria-hidden="true">
           <div class="isla-pill-shape" />
           <div class="isla-bubble-shape" />
         </div>
 
-        {/* Layer 2: Crisp Unfiltered Foreground Content */}
+        {/* Layer 2: Crisp Foreground Content */}
         <div class="isla-foreground">
           <div
             class="isla-pill-content"
@@ -310,6 +378,13 @@ export function NotchShell() {
             aria-label="iSla Dynamic Notch"
             onClick={handlePillClick}
           >
+            {/* Privacy-Only Mode (Camera Green / Mic Orange / Location Blue dots!) */}
+            <Show when={visualState() === "privacy"}>
+              <div class="isla-privacy-only-row">
+                <PrivacyDots privacy={privacy()} />
+              </div>
+            </Show>
+
             {/* Compact Media: Playing */}
             <Show when={visualState() === "playing" && media()}>
               {(m) => (
@@ -319,7 +394,10 @@ export function NotchShell() {
                     src={m().artwork_data_url || DEFAULT_ARTWORK}
                     alt=""
                   />
-                  <AudioWaveform playing={m().is_playing} compact />
+                  <div class="isla-compact-right">
+                    <PrivacyDots privacy={privacy()} />
+                    <AudioWaveform playing={m().is_playing} compact />
+                  </div>
                 </div>
               )}
             </Show>
@@ -333,7 +411,9 @@ export function NotchShell() {
                     src={m().artwork_data_url || DEFAULT_ARTWORK}
                     alt=""
                   />
-                  <span />
+                  <div class="isla-compact-right">
+                    <PrivacyDots privacy={privacy()} />
+                  </div>
                 </div>
               )}
             </Show>
@@ -343,12 +423,15 @@ export function NotchShell() {
               {(bt) => (
                 <div class="isla-compact-row">
                   <EarbudsIcon size={20} />
-                  <BatteryRing percent={bt().battery_percent ?? 100} size="mini" />
+                  <div class="isla-compact-right">
+                    <PrivacyDots privacy={privacy()} />
+                    <BatteryRing percent={bt().battery_percent ?? 100} size="mini" />
+                  </div>
                 </div>
               )}
             </Show>
 
-            {/* Expanded Media Card: Playdeck (Live Media or Idle "Not Playing") */}
+            {/* Expanded Media Card: Playdeck */}
             <Show when={visualState() === "playdeck"}>
               <div class="isla-playdeck" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-playdeck-top">
@@ -363,12 +446,15 @@ export function NotchShell() {
                       {activeDeckMedia().artist || "Unknown Artist"}
                     </div>
                   </div>
-                  <div
-                    class="isla-playdeck-icon-ring"
-                    title="Collapse"
-                    onClick={() => setExpandedTarget("none")}
-                  >
-                    <AudioWaveform playing={activeDeckMedia().is_playing} />
+                  <div class="isla-compact-right">
+                    <PrivacyDots privacy={privacy()} />
+                    <div
+                      class="isla-playdeck-icon-ring"
+                      title="Collapse"
+                      onClick={() => collapseExpanded()}
+                    >
+                      <AudioWaveform playing={activeDeckMedia().is_playing} />
+                    </div>
                   </div>
                 </div>
 
@@ -393,7 +479,7 @@ export function NotchShell() {
 
                 <div class="isla-playdeck-controls">
                   <button
-                    class="isla-ctrl-btn"
+                    class="isla-ctrl-btn is-secondary"
                     aria-label="Previous"
                     disabled={!hasRealMedia()}
                     onClick={() => void sendMedia({ action: "previous" })}
@@ -401,7 +487,7 @@ export function NotchShell() {
                     <PrevIcon />
                   </button>
                   <button
-                    class="isla-ctrl-btn"
+                    class="isla-ctrl-btn is-hero"
                     aria-label={activeDeckMedia().is_playing ? "Pause" : "Play"}
                     disabled={!hasRealMedia()}
                     onClick={() => void sendMedia({ action: "toggle_play_pause" })}
@@ -411,7 +497,7 @@ export function NotchShell() {
                     </Show>
                   </button>
                   <button
-                    class="isla-ctrl-btn"
+                    class="isla-ctrl-btn is-secondary"
                     aria-label="Next"
                     disabled={!hasRealMedia()}
                     onClick={() => void sendMedia({ action: "next" })}
@@ -419,14 +505,16 @@ export function NotchShell() {
                     <NextIcon />
                   </button>
                   <button
-                    class="isla-ctrl-btn isla-airplay-btn"
+                    class={`isla-ctrl-btn isla-airplay-btn ${
+                      bluetooth()?.connected ? "is-bt-active" : ""
+                    }`}
                     aria-label="Audio Output"
-                    title={bluetooth()?.device_name ?? "Close"}
+                    title={bluetooth()?.device_name ?? "Collapse"}
                     onClick={() => {
                       if (bluetooth()?.connected) {
-                        setExpandedTarget("connected");
+                        openExpanded("connected");
                       } else {
-                        setExpandedTarget("none");
+                        collapseExpanded();
                       }
                     }}
                   >

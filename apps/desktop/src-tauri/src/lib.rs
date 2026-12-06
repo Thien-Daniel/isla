@@ -228,6 +228,7 @@ pub fn run() {
                     let mut passthrough = true;
                     let mut was_mouse_down = false;
                     let mut was_inside = false;
+                    let mut tick_counter = 0u32;
 
                     while running_for_cursor.load(Ordering::SeqCst) {
                         let bounds = bounds_for_cursor
@@ -240,6 +241,7 @@ pub fn run() {
                             bounds,
                             passthrough,
                             &mut was_mouse_down,
+                            &mut tick_counter,
                         );
                         passthrough = res.passthrough;
 
