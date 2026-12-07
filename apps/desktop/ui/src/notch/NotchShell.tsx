@@ -717,6 +717,14 @@ export function NotchShell() {
 
     invoke<LiveOsSnapshot>("get_live_state").then(applySnapshot).catch(() => {});
 
+    // Restore persisted "Hide in Fullscreen Video / Presentations" preference (default: true)
+    try {
+      const savedFs = localStorage.getItem("isla.hide_on_fullscreen");
+      if (savedFs !== null) {
+        void invoke("set_hide_on_fullscreen", { enabled: savedFs !== "false" }).catch(() => {});
+      }
+    } catch {}
+
     const cleanups: Array<() => void> = [];
     listen<LiveOsSnapshot>("isla://live-state", (ev) => applySnapshot(ev.payload))
       .then((fn) => cleanups.push(fn))

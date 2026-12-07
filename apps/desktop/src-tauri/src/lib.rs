@@ -70,6 +70,7 @@ pub struct IslaAppState {
     pub engine: Mutex<NotchEngine>,
     pub live_os: Mutex<LiveOsSnapshot>,
     pub hit_bounds: Arc<Mutex<NotchHitBounds>>,
+    pub hide_on_fullscreen: Arc<AtomicBool>,
     pub running: Arc<AtomicBool>,
 }
 
@@ -132,6 +133,16 @@ async fn meeting_action(app: AppHandle, action: MeetingAction) -> Result<(), Str
 #[tauri::command]
 fn open_system_settings(target: String) -> Result<(), String> {
     open_windows_settings(&target).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_hide_on_fullscreen(state: State<'_, IslaAppState>) -> bool {
+    state.hide_on_fullscreen.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+fn set_hide_on_fullscreen(enabled: bool, state: State<'_, IslaAppState>) {
+    state.hide_on_fullscreen.store(enabled, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -235,18 +246,21 @@ pub fn run() {
     );
     let running = Arc::new(AtomicBool::new(true));
     let hit_bounds = Arc::new(Mutex::new(NotchHitBounds::default()));
+    let hide_on_fullscreen = Arc::new(AtomicBool::new(true));
 
     let running_for_shortcut = Arc::clone(&running);
     let running_for_poller = Arc::clone(&running);
     let running_for_cursor = Arc::clone(&running);
     let running_for_hud = Arc::clone(&running);
     let bounds_for_cursor = Arc::clone(&hit_bounds);
+    let hide_fs_for_cursor = Arc::clone(&hide_on_fullscreen);
 
     tauri::Builder::default()
         .manage(IslaAppState {
             engine: Mutex::new(NotchEngine::new(SpringPhysics::default())),
             live_os: Mutex::new(LiveOsSnapshot::default()),
             hit_bounds,
+            hide_on_fullscreen,
             running,
         })
         .plugin(
@@ -272,6 +286,7 @@ pub fn run() {
                     let mut passthrough = true;
                     let mut was_mouse_down = false;
                     let mut was_inside = false;
+                    let mut was_fullscreen_hidden = false;
                     let mut tick_counter = 0u32;
 
                     while running_for_cursor.load(Ordering::SeqCst) {
@@ -279,6 +294,7 @@ pub fn run() {
                             .lock()
                             .map(|g| *g)
                             .unwrap_or_default();
+                        let hide_fs = hide_fs_for_cursor.load(Ordering::SeqCst);
 
                         let res = tick_overlay_cursor(
                             raw_hwnd,
@@ -286,6 +302,8 @@ pub fn run() {
                             passthrough,
                             &mut was_mouse_down,
                             &mut tick_counter,
+                            hide_fs,
+                            &mut was_fullscreen_hidden,
                         );
                         passthrough = res.passthrough;
 
@@ -385,6 +403,8 @@ pub fn run() {
             media_command,
             meeting_action,
             open_system_settings,
+            get_hide_on_fullscreen,
+            set_hide_on_fullscreen,
             set_system_volume,
             set_system_mute,
             set_system_brightness,

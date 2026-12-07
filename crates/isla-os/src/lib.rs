@@ -65,6 +65,7 @@ pub struct OverlayTickResult {
     pub cursor_inside: bool,
     pub passthrough: bool,
     pub clicked_outside: bool,
+    pub fullscreen_hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -422,6 +423,8 @@ pub fn tick_overlay_cursor(
     currently_passthrough: bool,
     was_mouse_down: &mut bool,
     tick_counter: &mut u32,
+    hide_on_fullscreen: bool,
+    was_fullscreen_hidden: &mut bool,
 ) -> OverlayTickResult {
     #[cfg(windows)]
     {
@@ -431,6 +434,8 @@ pub fn tick_overlay_cursor(
             currently_passthrough,
             was_mouse_down,
             tick_counter,
+            hide_on_fullscreen,
+            was_fullscreen_hidden,
         )
     }
     #[cfg(not(windows))]
@@ -441,6 +446,8 @@ pub fn tick_overlay_cursor(
             currently_passthrough,
             was_mouse_down,
             tick_counter,
+            hide_on_fullscreen,
+            was_fullscreen_hidden,
         );
         OverlayTickResult::default()
     }

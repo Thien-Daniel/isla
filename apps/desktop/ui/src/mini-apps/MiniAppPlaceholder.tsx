@@ -538,6 +538,30 @@ function CalendarApp() {
    ============================================================================ */
 function SettingsApp() {
   const [tab, setTab] = createSignal<"general" | "sync" | "about">("general");
+  const [hideFullscreen, setHideFullscreen] = createSignal(true);
+
+  onMount(() => {
+    try {
+      const saved = localStorage.getItem("isla.hide_on_fullscreen");
+      if (saved !== null) setHideFullscreen(saved !== "false");
+    } catch {}
+    if (IS_TAURI) {
+      invoke<boolean>("get_hide_on_fullscreen")
+        .then((val) => setHideFullscreen(val))
+        .catch(() => {});
+    }
+  });
+
+  function toggleHideFullscreen() {
+    const next = !hideFullscreen();
+    setHideFullscreen(next);
+    try {
+      localStorage.setItem("isla.hide_on_fullscreen", String(next));
+    } catch {}
+    if (IS_TAURI) {
+      void invoke("set_hide_on_fullscreen", { enabled: next }).catch(() => {});
+    }
+  }
 
   function quitAll() {
     if (IS_TAURI) void invoke("quit_isla");
@@ -572,6 +596,20 @@ function SettingsApp() {
         </aside>
         <section class="mac-main">
           <Show when={tab() === "general"}>
+            <div class="settings-card">
+              <div>
+                <div class="mac-item-title">Hide in Fullscreen Video & Presentations</div>
+                <div class="mac-item-sub">
+                  Auto-hides Notch during fullscreen video (YouTube, VLC, F11) & slide shows
+                </div>
+              </div>
+              <button
+                class={`mac-btn ${hideFullscreen() ? "accent" : ""}`}
+                onClick={toggleHideFullscreen}
+              >
+                {hideFullscreen() ? "On" : "Off"}
+              </button>
+            </div>
             <div class="settings-card">
               <div>
                 <div class="mac-item-title">Volume, Brightness & SilentMode HUD</div>
