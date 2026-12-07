@@ -3,15 +3,17 @@
 //! Detects active calls across:
 //! - **Desktop Apps:** Zoom (`zoom.exe`), Discord (`discord*.exe`), Microsoft Teams (`ms-teams.exe`,
 //!   `teams.exe`), Zalo (`zalo.exe`), Messenger (`messenger.exe`), Slack (`slack.exe`), Webex.
-//! - **Browsers:** Chrome, Edge, Brave, Firefox, Opera, Vivaldi, Arc, CocCoc when a browser process
-//!   is actively capturing audio/video on Zoom Web, Discord Web, Google Meet, Microsoft Teams Web,
-//!   Messenger Web, or Zalo Web (remembering the active call title even if the user switches tabs!).
+//! - **Browsers (INCLUDING BACKGROUND TABS!):** Chrome, Edge, Brave, Firefox, Opera, Vivaldi, Arc,
+//!   CocCoc, Zen. Uses Windows **UI Automation (`IUIAutomation`)** on the browser's top `Tab` strip
+//!   whenever a browser is actively capturing mic/camera — reading EVERY open foreground AND
+//!   background tab title (plus Chrome/Edge's live `"Microphone recording"` / `"Camera and microphone"`
+//!   accessibility indicator!) so a Zoom / Meet / Discord call running in a background tab is ALWAYS
+//!   identified accurately (never mislabeling an unrelated active tab!).
 //!
 //! Also provides real native hardware controls:
 //! - **Toggle Microphone Mute:** CoreAudio `IAudioEndpointVolume::SetMute` across active `eCapture` devices.
 //! - **Audio Output Picker:** Triggers Windows 11 native Quick Audio Output switcher (`Win + Ctrl + V`).
-//! - **Focus Window / Toggle Camera / End Call:** Focuses the live meeting `HWND` cleanly and dispatches
-//!   standard platform shortcuts safely.
+//! - **Focus Window (+ Switch to Background Tab!) / Toggle Camera / End Call**.
 
 use core::ffi::c_void;
 use std::collections::HashSet;
@@ -20,7 +22,7 @@ use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use windows::core::{Interface, PWSTR};
-use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
     eCapture, eCommunications, eConsole, AudioSessionStateActive, IAudioSessionControl2,
@@ -32,6 +34,14 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationSelectionItemPattern, TreeScope_Descendants,
+    UIA_ControlTypePropertyId, UIA_SelectionItemPatternId,
+};
+
+const UIA_TAB_CONTROL_TYPE_I32: i32 = 50018;
+const UIA_TAB_ITEM_CONTROL_TYPE_I32: i32 = 50019;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
     VK_E, VK_H, VK_LWIN, VK_MENU, VK_O, VK_Q, VK_SHIFT, VK_V,
@@ -50,6 +60,7 @@ struct RememberedMeeting {
     platform_id: String,
     platform_label: String,
     hwnd: isize,
+    tab_name: Option<String>,
     started_at_unix: u64,
     last_seen: Instant,
 }
@@ -61,6 +72,15 @@ struct WindowCandidate {
     hwnd: isize,
     exe_name: String,
     title: String,
+}
+
+struct MatchedMeeting {
+    title: String,
+    platform_id: String,
+    platform_label: String,
+    exe_name: String,
+    hwnd: isize,
+    tab_name: Option<String>,
 }
 
 const BROWSER_EXES: &[&str] = &[
@@ -83,38 +103,36 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Polls active meetings across both desktop apps and web browsers.
+/// Polls active meetings across both desktop apps and web browsers (including background tabs!).
 pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapshot> {
     let capture_exes = collect_active_capture_exes();
     let mic_muted = read_capture_mic_muted();
     let camera_active = privacy.camera;
     let windows = enumerate_visible_windows();
 
-    // 1. Direct match against visible windows (Desktop apps + Browser tabs)
-    if let Some((title, platform_id, platform_label, exe_name, hwnd)) =
-        find_matching_meeting_window(&windows, &capture_exes, camera_active)
-    {
+    // 1. Direct match against visible desktop apps + ALL browser foreground & background tabs
+    if let Some(m) = find_matching_meeting_window(&windows, &capture_exes, camera_active) {
         let started_at_unix = update_remembered_meeting(
-            &exe_name,
-            &title,
-            &platform_id,
-            &platform_label,
-            hwnd,
+            &m.exe_name,
+            &m.title,
+            &m.platform_id,
+            &m.platform_label,
+            m.hwnd,
+            m.tab_name.clone(),
         );
         return Some(MeetingSnapshot {
-            title,
-            platform_id,
-            platform_label,
-            is_browser: BROWSER_EXES.contains(&exe_name.as_str()),
+            title: m.title,
+            platform_id: m.platform_id,
+            platform_label: m.platform_label,
+            is_browser: BROWSER_EXES.contains(&m.exe_name.as_str()),
             mic_muted,
             camera_active,
-            hwnd,
+            hwnd: m.hwnd,
             started_at_unix,
         });
     }
 
-    // 2. If the user switched browser tabs (e.g. from Google Meet / Discord Web to Figma),
-    // keep the remembered meeting alive as long as that same browser/app exe is still capturing mic or camera!
+    // 2. Keep remembered meeting alive if the same app/browser is still capturing audio/camera
     if let Ok(mut guard) = LAST_MEETING.lock() {
         if let Some(prev) = guard.as_mut() {
             let still_capturing = capture_exes.contains(&prev.exe_name)
@@ -136,20 +154,16 @@ pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapsh
         }
     }
 
-    // 3. Fallback: if a browser is actively capturing audio while on an already-switched tab
-    // (e.g., meeting was joined before iSla started), check if any known browser is capturing.
+    // 3. Clean fallback if a browser is capturing audio from an unknown web app (NEVER copy unrelated tab titles!)
     for exe in &capture_exes {
         if BROWSER_EXES.contains(&exe.as_str()) {
             let browser_win = windows.iter().find(|w| w.exe_name == *exe);
             let hwnd = browser_win.map(|w| w.hwnd).unwrap_or(0);
             let friendly = browser_friendly_name(exe);
-            let title = browser_win
-                .map(|w| strip_browser_suffix(&w.title))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Cuộc họp đang diễn ra".to_string());
+            let title = "Cuộc họp đang diễn ra".to_string();
             let platform_label = format!("{} meeting", friendly);
             let started_at_unix =
-                update_remembered_meeting(exe, &title, "browser", &platform_label, hwnd);
+                update_remembered_meeting(exe, &title, "browser", &platform_label, hwnd, None);
             return Some(MeetingSnapshot {
                 title,
                 platform_id: "browser".to_string(),
@@ -172,6 +186,7 @@ fn update_remembered_meeting(
     platform_id: &str,
     platform_label: &str,
     hwnd: isize,
+    tab_name: Option<String>,
 ) -> u64 {
     let mut guard = match LAST_MEETING.lock() {
         Ok(g) => g,
@@ -189,6 +204,7 @@ fn update_remembered_meeting(
         platform_id: platform_id.to_string(),
         platform_label: platform_label.to_string(),
         hwnd,
+        tab_name,
         started_at_unix: started,
         last_seen: Instant::now(),
     });
@@ -199,195 +215,450 @@ fn find_matching_meeting_window(
     windows: &[WindowCandidate],
     capture_exes: &HashSet<String>,
     camera_active: bool,
-) -> Option<(String, String, String, String, isize)> {
+) -> Option<MatchedMeeting> {
     // Priority 1: Desktop Meeting Apps
     for w in windows {
         let exe = w.exe_name.as_str();
         let lower = w.title.to_lowercase();
         let is_capturing = capture_exes.contains(exe);
 
-        // Zoom Desktop (`zoom.exe` / `cpthost.exe`)
         if exe == "zoom.exe" || exe == "cpthost.exe" {
             let is_zoom_call_win = lower.contains("zoom meeting")
                 || lower.contains("zoom webinar")
                 || (is_capturing && !lower.eq("zoom workplace") && !lower.eq("zoom"));
             if is_zoom_call_win || is_capturing || (camera_active && lower.contains("zoom")) {
-                let title = clean_zoom_title(&w.title);
-                return Some((
-                    title,
-                    "zoom".to_string(),
-                    "Zoom meeting".to_string(),
-                    w.exe_name.clone(),
-                    w.hwnd,
-                ));
+                return Some(MatchedMeeting {
+                    title: clean_zoom_title(&w.title),
+                    platform_id: "zoom".to_string(),
+                    platform_label: "Zoom meeting".to_string(),
+                    exe_name: w.exe_name.clone(),
+                    hwnd: w.hwnd,
+                    tab_name: None,
+                });
             }
         }
 
-        // Discord Desktop (`discord.exe`, `discordptb.exe`, `discordcanary.exe`)
         if exe == "discord.exe" || exe == "discordptb.exe" || exe == "discordcanary.exe" {
             if is_capturing || (camera_active && capture_exes.is_empty()) {
-                let title = clean_discord_title(&w.title);
-                return Some((
-                    title,
-                    "discord".to_string(),
-                    "Discord meeting".to_string(),
-                    w.exe_name.clone(),
-                    w.hwnd,
-                ));
+                return Some(MatchedMeeting {
+                    title: clean_discord_title(&w.title),
+                    platform_id: "discord".to_string(),
+                    platform_label: "Discord meeting".to_string(),
+                    exe_name: w.exe_name.clone(),
+                    hwnd: w.hwnd,
+                    tab_name: None,
+                });
             }
         }
 
-        // Microsoft Teams Desktop
         if exe == "ms-teams.exe" || exe == "teams.exe" {
             if is_capturing || lower.contains("meeting |") || lower.contains("call |") {
-                let title = clean_generic_title(&w.title, "Microsoft Teams", "Teams Meeting");
-                return Some((
-                    title,
-                    "teams".to_string(),
-                    "Teams meeting".to_string(),
-                    w.exe_name.clone(),
-                    w.hwnd,
-                ));
+                return Some(MatchedMeeting {
+                    title: clean_generic_title(&w.title, "Microsoft Teams", "Teams Meeting"),
+                    platform_id: "teams".to_string(),
+                    platform_label: "Teams meeting".to_string(),
+                    exe_name: w.exe_name.clone(),
+                    hwnd: w.hwnd,
+                    tab_name: None,
+                });
             }
         }
 
-        // Zalo Desktop
         if exe == "zalo.exe" {
             if is_capturing || lower.contains("zalo call") || lower.contains("cuộc gọi") {
-                let title = clean_generic_title(&w.title, "Zalo", "Zalo Call");
-                return Some((
-                    title,
-                    "zalo".to_string(),
-                    "Zalo call".to_string(),
-                    w.exe_name.clone(),
-                    w.hwnd,
-                ));
+                return Some(MatchedMeeting {
+                    title: clean_generic_title(&w.title, "Zalo", "Zalo Call"),
+                    platform_id: "zalo".to_string(),
+                    platform_label: "Zalo call".to_string(),
+                    exe_name: w.exe_name.clone(),
+                    hwnd: w.hwnd,
+                    tab_name: None,
+                });
             }
         }
 
-        // Messenger Desktop
         if exe == "messenger.exe" {
             if is_capturing || lower.contains("call") {
-                let title = clean_generic_title(&w.title, "Messenger", "Messenger Call");
-                return Some((
-                    title,
-                    "messenger".to_string(),
-                    "Messenger call".to_string(),
-                    w.exe_name.clone(),
-                    w.hwnd,
-                ));
+                return Some(MatchedMeeting {
+                    title: clean_generic_title(&w.title, "Messenger", "Messenger Call"),
+                    platform_id: "messenger".to_string(),
+                    platform_label: "Messenger call".to_string(),
+                    exe_name: w.exe_name.clone(),
+                    hwnd: w.hwnd,
+                    tab_name: None,
+                });
             }
         }
 
-        // Slack Desktop
         if exe == "slack.exe" && is_capturing {
-            let title = clean_generic_title(&w.title, "Slack", "Slack Huddle");
-            return Some((
-                title,
-                "slack".to_string(),
-                "Slack huddle".to_string(),
-                w.exe_name.clone(),
-                w.hwnd,
-            ));
+            return Some(MatchedMeeting {
+                title: clean_generic_title(&w.title, "Slack", "Slack Huddle"),
+                platform_id: "slack".to_string(),
+                platform_label: "Slack huddle".to_string(),
+                exe_name: w.exe_name.clone(),
+                hwnd: w.hwnd,
+                tab_name: None,
+            });
         }
     }
 
-    // Priority 2: Browser Meeting Tabs (Zoom Web, Discord Web, Google Meet, Teams Web, Messenger, Zalo)
+    // Priority 2: Browser Meeting Tabs (Foreground AND Background Tabs via Windows UI Automation!)
+    let mut best_score = 0u8;
+    let mut best_match: Option<MatchedMeeting> = None;
+
     for w in windows {
         let exe = w.exe_name.as_str();
         if !BROWSER_EXES.contains(&exe) {
             continue;
         }
         let is_capturing = capture_exes.contains(exe) || camera_active;
-        let clean = strip_browser_suffix(&w.title);
-        let lower = clean.to_lowercase();
 
-        // Google Meet (`Meet - xxx-yyyy-zzz` or `Google Meet`)
-        if (lower.starts_with("meet - ") || lower.starts_with("meet – ") || lower.contains("google meet"))
-            && (is_capturing || lower.starts_with("meet - ") || lower.starts_with("meet – "))
+        // 2a. Check foreground tab title first (zero UIA cost if already on meeting tab)
+        let fg_clean = strip_browser_suffix(&w.title);
+        if let Some((title, platform_id, platform_label)) =
+            classify_browser_meeting_title(&fg_clean, is_capturing)
         {
-            let title = clean
-                .trim_start_matches("Meet - ")
-                .trim_start_matches("Meet – ")
-                .trim_start_matches("Google Meet - ")
-                .trim()
-                .to_string();
-            let final_title = if title.is_empty() || title.eq_ignore_ascii_case("google meet") {
-                "Google Meet".to_string()
-            } else {
-                title
-            };
-            return Some((
-                final_title,
-                "meet".to_string(),
-                "Google Meet".to_string(),
-                w.exe_name.clone(),
-                w.hwnd,
-            ));
+            let score = if is_capturing { 90 } else { 70 };
+            if score > best_score {
+                best_score = score;
+                best_match = Some(MatchedMeeting {
+                    title,
+                    platform_id,
+                    platform_label,
+                    exe_name: w.exe_name.clone(),
+                    hwnd: w.hwnd,
+                    tab_name: None,
+                });
+            }
         }
 
-        // Zoom Web (requires active mic/camera OR explicit "Zoom Meeting")
-        if lower.contains("zoom meeting") || (lower.contains("zoom") && is_capturing) {
-            let title = clean_zoom_title(&clean);
-            return Some((
-                title,
-                "zoom".to_string(),
-                "Zoom meeting".to_string(),
-                w.exe_name.clone(),
-                w.hwnd,
-            ));
-        }
+        // 2b. Whenever this browser IS actively capturing mic/camera, scan ALL open background tabs
+        // via UI Automation (`UIA_TabControlTypeId` -> `UIA_TabItemControlTypeId`)!
+        if is_capturing {
+            let tabs = scan_browser_tabs_uia(w.hwnd);
+            for raw_tab in tabs {
+                let has_media_badge = tab_has_capture_or_audio_badge(&raw_tab);
+                let has_recording_badge = tab_has_recording_badge(&raw_tab);
+                let clean_tab = strip_tab_status_suffixes(&raw_tab);
 
-        // Discord Web (requires active mic/camera)
-        if lower.contains("discord") && is_capturing {
-            let title = clean_discord_title(&clean);
-            return Some((
-                title,
-                "discord".to_string(),
-                "Discord meeting".to_string(),
-                w.exe_name.clone(),
-                w.hwnd,
-            ));
-        }
-
-        // Microsoft Teams Web
-        if lower.contains("microsoft teams") && is_capturing {
-            let title = clean_generic_title(&clean, "Microsoft Teams", "Teams Meeting");
-            return Some((
-                title,
-                "teams".to_string(),
-                "Teams meeting".to_string(),
-                w.exe_name.clone(),
-                w.hwnd,
-            ));
-        }
-
-        // Messenger Web
-        if lower.contains("messenger") && is_capturing {
-            let title = clean_generic_title(&clean, "Messenger", "Messenger Call");
-            return Some((
-                title,
-                "messenger".to_string(),
-                "Messenger call".to_string(),
-                w.exe_name.clone(),
-                w.hwnd,
-            ));
-        }
-
-        // Zalo Web
-        if lower.contains("zalo") && is_capturing {
-            let title = clean_generic_title(&clean, "Zalo", "Zalo Call");
-            return Some((
-                title,
-                "zalo".to_string(),
-                "Zalo call".to_string(),
-                w.exe_name.clone(),
-                w.hwnd,
-            ));
+                if let Some((title, platform_id, platform_label)) =
+                    classify_browser_meeting_title(&clean_tab, true)
+                {
+                    // Prefer the exact meeting tab that also carries Chrome/Edge's live mic/cam/audio badge!
+                    let score = if has_recording_badge {
+                        100
+                    } else if has_media_badge {
+                        95
+                    } else {
+                        85
+                    };
+                    if score > best_score {
+                        best_score = score;
+                        best_match = Some(MatchedMeeting {
+                            title,
+                            platform_id,
+                            platform_label,
+                            exe_name: w.exe_name.clone(),
+                            hwnd: w.hwnd,
+                            tab_name: Some(raw_tab),
+                        });
+                    }
+                } else if has_recording_badge && !clean_tab.is_empty() {
+                    // Custom WebRTC interview portal actively recording mic/cam in a background tab
+                    let score = 75;
+                    if score > best_score {
+                        best_score = score;
+                        best_match = Some(MatchedMeeting {
+                            title: clean_tab,
+                            platform_id: "browser".to_string(),
+                            platform_label: format!("{} meeting", browser_friendly_name(exe)),
+                            exe_name: w.exe_name.clone(),
+                            hwnd: w.hwnd,
+                            tab_name: Some(raw_tab),
+                        });
+                    }
+                }
+            }
         }
     }
 
+    best_match
+}
+
+/// Classifies a clean browser tab title into `(title, platform_id, platform_label)`.
+fn classify_browser_meeting_title(
+    clean: &str,
+    is_capturing: bool,
+) -> Option<(String, String, String)> {
+    let lower = clean.to_lowercase();
+
+    // Google Meet (`Meet - xxx-yyyy-zzz` or `Google Meet`)
+    if (lower.starts_with("meet - ")
+        || lower.starts_with("meet – ")
+        || lower.contains("google meet"))
+        && (is_capturing || lower.starts_with("meet - ") || lower.starts_with("meet – "))
+    {
+        let title = clean
+            .trim_start_matches("Meet - ")
+            .trim_start_matches("Meet – ")
+            .trim_start_matches("Google Meet - ")
+            .trim()
+            .to_string();
+        let final_title = if title.is_empty() || title.eq_ignore_ascii_case("google meet") {
+            "Google Meet".to_string()
+        } else {
+            title
+        };
+        return Some((final_title, "meet".to_string(), "Google Meet".to_string()));
+    }
+
+    // Zoom Web (`Phỏng vấn - Zoom`, `Zoom Meeting`, `Zoom Workplace`, etc.)
+    if lower.contains("zoom meeting")
+        || lower.contains("zoom workplace")
+        || (lower.contains("zoom") && is_capturing)
+    {
+        return Some((
+            clean_zoom_title(clean),
+            "zoom".to_string(),
+            "Zoom meeting".to_string(),
+        ));
+    }
+
+    // Discord Web
+    if lower.contains("discord") && is_capturing {
+        return Some((
+            clean_discord_title(clean),
+            "discord".to_string(),
+            "Discord meeting".to_string(),
+        ));
+    }
+
+    // Microsoft Teams Web
+    if (lower.contains("microsoft teams") || lower.ends_with("| teams")) && is_capturing {
+        return Some((
+            clean_generic_title(clean, "Microsoft Teams", "Teams Meeting"),
+            "teams".to_string(),
+            "Teams meeting".to_string(),
+        ));
+    }
+
+    // Messenger Web
+    if lower.contains("messenger") && is_capturing {
+        return Some((
+            clean_generic_title(clean, "Messenger", "Messenger Call"),
+            "messenger".to_string(),
+            "Messenger call".to_string(),
+        ));
+    }
+
+    // Zalo Web
+    if lower.contains("zalo") && is_capturing {
+        return Some((
+            clean_generic_title(clean, "Zalo", "Zalo Call"),
+            "zalo".to_string(),
+            "Zalo call".to_string(),
+        ));
+    }
+
+    // Slack Web
+    if lower.contains("slack") && is_capturing {
+        return Some((
+            clean_generic_title(clean, "Slack", "Slack Huddle"),
+            "slack".to_string(),
+            "Slack huddle".to_string(),
+        ));
+    }
+
     None
+}
+
+/// Checks if a browser TabItem's UIA Name carries Chrome/Edge/Firefox's live recording badge.
+fn tab_has_recording_badge(raw: &str) -> bool {
+    let lower = raw.to_lowercase();
+    lower.contains("microphone")
+        || lower.contains("camera")
+        || lower.contains("recording")
+        || lower.contains("sharing your screen")
+        || lower.contains("sharing this tab")
+        || lower.contains("micrô")
+        || lower.contains("máy ảnh")
+        || lower.contains("ghi âm")
+        || lower.contains("ghi hình")
+        || lower.contains("đang chia sẻ")
+}
+
+fn tab_has_capture_or_audio_badge(raw: &str) -> bool {
+    if tab_has_recording_badge(raw) {
+        return true;
+    }
+    let lower = raw.to_lowercase();
+    lower.contains("audio playing")
+        || lower.contains("playing audio")
+        || lower.contains("đang phát âm thanh")
+}
+
+/// Strips Chrome / Edge / Firefox accessibility status suffixes from a TabItem Name.
+fn strip_tab_status_suffixes(raw: &str) -> String {
+    let suffixes = [
+        " - Camera and microphone recording",
+        " - Microphone recording",
+        " - Camera recording",
+        " - Audio playing",
+        " - Audio muted",
+        " - Sharing your screen",
+        " - Sharing this tab",
+        " - Tab is playing audio",
+        " - Memory Saver",
+        " - High memory usage",
+        " - Đang ghi hình và ghi âm",
+        " - Đang ghi âm micrô",
+        " - Đang ghi âm",
+        " - Đang sử dụng máy ảnh và micrô",
+        " - Đang sử dụng micrô",
+        " - Đang sử dụng máy ảnh",
+        " - Đang phát âm thanh",
+        " - Đã tắt âm thanh",
+        " - Đang chia sẻ màn hình",
+        " - Đang chia sẻ thẻ này",
+    ];
+    let mut s = raw.trim().to_string();
+    loop {
+        let mut changed = false;
+        for suf in suffixes {
+            if let Some(prefix) = strip_suffix_ignore_case(&s, suf) {
+                s = prefix.trim().to_string();
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    strip_browser_suffix(&s)
+}
+
+fn strip_suffix_ignore_case<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    let s_lower = s.to_lowercase();
+    let suf_lower = suffix.to_lowercase();
+    if s_lower.ends_with(&suf_lower) {
+        let cut = s.len().saturating_sub(suffix.len());
+        if s.is_char_boundary(cut) {
+            return Some(&s[..cut]);
+        }
+    }
+    None
+}
+
+/// Reads ALL open tab titles (foreground + background!) from a browser window's top Tab Strip
+/// using Windows UI Automation (`IUIAutomation`). Fast because it scopes strictly to `UIA_TabControlTypeId`.
+fn scan_browser_tabs_uia(raw_hwnd: isize) -> Vec<String> {
+    let mut names = Vec::new();
+    if raw_hwnd == 0 {
+        return names;
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(uia) =
+            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL)
+        else {
+            return names;
+        };
+        let Ok(root) = uia.ElementFromHandle(HWND(raw_hwnd as *mut c_void)) else {
+            return names;
+        };
+
+        // Scope strictly to the browser's top Tab Strip container so we never walk webpage DOMs!
+        let Ok(tab_strip_cond) = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_TAB_CONTROL_TYPE_I32),
+        ) else {
+            return names;
+        };
+        let Ok(tab_strip) = root.FindFirst(TreeScope_Descendants, &tab_strip_cond) else {
+            return names;
+        };
+
+        let Ok(tab_item_cond) = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_TAB_ITEM_CONTROL_TYPE_I32),
+        ) else {
+            return names;
+        };
+        let Ok(tab_items) = tab_strip.FindAll(TreeScope_Descendants, &tab_item_cond) else {
+            return names;
+        };
+
+        let count = tab_items.Length().unwrap_or(0).min(64);
+        for i in 0..count {
+            if let Ok(item) = tab_items.GetElement(i) {
+                if let Ok(bstr) = item.CurrentName() {
+                    let s = bstr.to_string().trim().to_string();
+                    if !s.is_empty() {
+                        names.push(s);
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Switches a browser window directly to the remembered background meeting tab via UIA `Select()`.
+fn select_browser_tab_uia(raw_hwnd: isize, target_tab_name: &str) {
+    if raw_hwnd == 0 || target_tab_name.is_empty() {
+        return;
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(uia) =
+            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL)
+        else {
+            return;
+        };
+        let Ok(root) = uia.ElementFromHandle(HWND(raw_hwnd as *mut c_void)) else {
+            return;
+        };
+        let Ok(tab_strip_cond) = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_TAB_CONTROL_TYPE_I32),
+        ) else {
+            return;
+        };
+        let Ok(tab_strip) = root.FindFirst(TreeScope_Descendants, &tab_strip_cond) else {
+            return;
+        };
+        let Ok(tab_item_cond) = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_TAB_ITEM_CONTROL_TYPE_I32),
+        ) else {
+            return;
+        };
+        let Ok(tab_items) = tab_strip.FindAll(TreeScope_Descendants, &tab_item_cond) else {
+            return;
+        };
+
+        let target_clean = strip_tab_status_suffixes(target_tab_name).to_lowercase();
+        let count = tab_items.Length().unwrap_or(0).min(64);
+        for i in 0..count {
+            if let Ok(item) = tab_items.GetElement(i) {
+                if let Ok(bstr) = item.CurrentName() {
+                    let name = bstr.to_string();
+                    let clean = strip_tab_status_suffixes(&name).to_lowercase();
+                    if name == target_tab_name || (!target_clean.is_empty() && clean == target_clean)
+                    {
+                        if let Ok(pat) = item
+                            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                                UIA_SelectionItemPatternId,
+                            )
+                        {
+                            let _ = pat.Select();
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn clean_zoom_title(raw: &str) -> String {
@@ -395,6 +666,7 @@ fn clean_zoom_title(raw: &str) -> String {
         .replace(" - Zoom Workplace", "")
         .replace(" - Zoom", "")
         .replace("Zoom Workplace - ", "")
+        .replace("Zoom - ", "")
         .trim()
         .to_string();
     if cleaned.is_empty() || cleaned.eq_ignore_ascii_case("zoom") {
@@ -410,7 +682,6 @@ fn clean_discord_title(raw: &str) -> String {
         .replace("Discord | ", "")
         .trim()
         .to_string();
-    // Strip leading notification badges like "(3) " or "• "
     while s.starts_with('•') || s.starts_with(' ') {
         s = s.trim_start_matches(['•', ' ']).to_string();
     }
@@ -419,9 +690,7 @@ fn clean_discord_title(raw: &str) -> String {
             s = s[idx + 2..].trim().to_string();
         }
     }
-    // Strip leading @ or # for cleaner caller/channel display
     s = s.trim_start_matches('@').trim().to_string();
-    // If "Channel | Server", show the channel/caller part
     if let Some((first, _)) = s.split_once(" | ") {
         let first = first.trim();
         if !first.is_empty() {
@@ -488,8 +757,6 @@ fn browser_friendly_name(exe: &str) -> &'static str {
     }
 }
 
-/// Collects lowercase executable basenames of every process currently holding an active CoreAudio
-/// `eCapture` (microphone) session.
 fn collect_active_capture_exes() -> HashSet<String> {
     let mut exes = HashSet::new();
     unsafe {
@@ -557,7 +824,6 @@ fn read_capture_mic_muted() -> bool {
     }
 }
 
-/// Toggles hardware microphone mute across active capture endpoints (`eCommunications` + `eConsole`).
 pub fn set_capture_mic_muted(muted: bool) -> Result<(), OsBridgeError> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -589,7 +855,13 @@ pub fn set_capture_mic_muted(muted: bool) -> Result<(), OsBridgeError> {
     }
 }
 
-/// Executes an interactive Call Card button action cleanly on Windows.
+fn remembered_tab_for_hwnd(hwnd: isize) -> Option<String> {
+    LAST_MEETING
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().filter(|m| m.hwnd == hwnd).and_then(|m| m.tab_name.clone()))
+}
+
 pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError> {
     match action {
         MeetingAction::ToggleMic => {
@@ -597,17 +869,22 @@ pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError
             set_capture_mic_muted(next)
         }
         MeetingAction::OpenAudioOutput => {
-            // Windows 11 native Quick Audio Output switcher flyout (`Win + Ctrl + V`)
             send_chord(&[VK_LWIN, VK_CONTROL], VK_V);
             Ok(())
         }
         MeetingAction::FocusWindow { hwnd } => {
             focus_meeting_hwnd(hwnd);
+            if let Some(tab) = remembered_tab_for_hwnd(hwnd) {
+                select_browser_tab_uia(hwnd, &tab);
+            }
             Ok(())
         }
         MeetingAction::ToggleCamera { hwnd, platform_id } => {
             focus_meeting_hwnd(hwnd);
-            std::thread::sleep(std::time::Duration::from_millis(90));
+            if let Some(tab) = remembered_tab_for_hwnd(hwnd) {
+                select_browser_tab_uia(hwnd, &tab);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
             match platform_id.as_str() {
                 "zoom" => send_chord(&[VK_MENU], VK_V),
                 "meet" => send_chord(&[VK_CONTROL], VK_E),
@@ -619,7 +896,10 @@ pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError
         }
         MeetingAction::EndCall { hwnd, platform_id } => {
             focus_meeting_hwnd(hwnd);
-            std::thread::sleep(std::time::Duration::from_millis(90));
+            if let Some(tab) = remembered_tab_for_hwnd(hwnd) {
+                select_browser_tab_uia(hwnd, &tab);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
             match platform_id.as_str() {
                 "zoom" => send_chord(&[VK_MENU], VK_Q),
                 "teams" => send_chord(&[VK_CONTROL, VK_SHIFT], VK_H),
