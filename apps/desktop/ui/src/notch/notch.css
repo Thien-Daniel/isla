@@ -231,6 +231,15 @@
   border-radius: var(--notch-wifi-r);
 }
 
+.isla-notch-cluster[data-state="hud_charging"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_charging"] .isla-pill-content,
+.isla-notch-cluster[data-state="hud_low_battery"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_low_battery"] .isla-pill-content {
+  width: var(--notch-battery-w);
+  height: var(--notch-battery-h);
+  border-radius: var(--notch-battery-r);
+}
+
 .isla-notch-cluster[data-state="hud_volume"] .isla-pill-shape,
 .isla-notch-cluster[data-state="hud_volume"] .isla-pill-content,
 .isla-notch-cluster[data-state="hud_brightness"] .isla-pill-shape,
@@ -342,7 +351,11 @@
 .isla-notch-cluster[data-state="connected_right"] .isla-pill-shape,
 .isla-notch-cluster[data-state="connected_right"] .isla-pill-content,
 .isla-notch-cluster[data-state="connected_right"] .isla-left-bubble-shape,
-.isla-notch-cluster[data-state="connected_right"] .isla-left-bubble-content {
+.isla-notch-cluster[data-state="connected_right"] .isla-left-bubble-content,
+.isla-notch-cluster[data-state="timer_running_right"] .isla-pill-shape,
+.isla-notch-cluster[data-state="timer_running_right"] .isla-pill-content,
+.isla-notch-cluster[data-state="timer_running_right"] .isla-left-bubble-shape,
+.isla-notch-cluster[data-state="timer_running_right"] .isla-left-bubble-content {
   width: 0px;
   height: var(--notch-compact-h);
   margin-right: 0px;
@@ -357,6 +370,17 @@
   height: var(--notch-connected-h);
   margin-left: 0px;
   border-radius: var(--notch-connected-r);
+  opacity: 1;
+  transform: translateX(0) scale(1);
+}
+
+/* Right-Origin Running Timer bloom (`timer_running_right`) */
+.isla-notch-cluster[data-state="timer_running_right"] .isla-bubble-shape,
+.isla-notch-cluster[data-state="timer_running_right"] .isla-bubble-content {
+  width: var(--notch-timer-run-w);
+  height: var(--notch-timer-run-h);
+  margin-left: 0px;
+  border-radius: var(--notch-timer-run-r);
   opacity: 1;
   transform: translateX(0) scale(1);
 }
@@ -460,7 +484,8 @@
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-content,
 .isla-notch-cluster[data-state="call_with_bt"] .isla-bubble-content,
 .isla-notch-cluster[data-state="during_playback_with_call"] .isla-bubble-content,
-.isla-notch-cluster[data-state="connected_right"] .isla-bubble-content {
+.isla-notch-cluster[data-state="connected_right"] .isla-bubble-content,
+.isla-notch-cluster[data-state="timer_running_right"] .isla-bubble-content {
   pointer-events: auto;
 }
 
@@ -1575,6 +1600,198 @@
 
 .isla-net-btn.is-blue:hover {
   background: rgba(10, 132, 255, 0.25);
+}
+
+/* ============================================================================
+   1:1 Battery Charging & Low Battery HUD (`hud_charging`, `hud_low_battery`)
+   ============================================================================ */
+.isla-battery-hud {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-battery-w);
+  height: var(--notch-battery-h);
+  padding: 0 18px 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: default;
+  animation: islaPureFade 190ms var(--ease-fade);
+}
+
+.isla-battery-hud-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.18;
+}
+
+.isla-battery-hud-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.isla-battery-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.isla-battery-dot.is-green {
+  background: #30d158;
+  box-shadow: 0 0 8px rgba(48, 209, 88, 0.65);
+}
+
+.isla-battery-dot.is-red {
+  background: #ff3b30;
+  box-shadow: 0 0 8px rgba(255, 59, 48, 0.65);
+}
+
+.isla-battery-pct {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.isla-battery-pct.is-green {
+  color: #30d158;
+}
+
+.isla-battery-pct.is-red {
+  color: #ff3b30;
+}
+
+.isla-battery-status-text {
+  font-size: 18px;
+  font-weight: 400;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+.isla-battery-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.isla-batt-pill-halo {
+  width: 78px;
+  height: 44px;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.isla-batt-pill-halo.is-charging {
+  background: #6e6e73;
+}
+
+.isla-batt-pill-halo.is-low {
+  background: #2c2c2e;
+}
+
+.isla-batt-liquid-fill {
+  transition: width 320ms var(--ease-radius);
+}
+
+/* ============================================================================
+   Apple SwiftUI `.numericText()` Per-Digit Blur Morph Transitions
+   ============================================================================ */
+.isla-morph-digits {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.isla-morph-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0.6em;
+}
+
+.isla-morph-slot.is-colon {
+  min-width: 0.28em;
+}
+
+.isla-morph-in {
+  display: inline-block;
+  will-change: transform, opacity, filter;
+}
+
+.isla-morph-out {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+}
+
+.isla-morph-in.is-anim-up-a {
+  animation: islaMorphInUpA 230ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.isla-morph-in.is-anim-up-b {
+  animation: islaMorphInUpB 230ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.isla-morph-in.is-anim-down-a {
+  animation: islaMorphInDownA 230ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.isla-morph-in.is-anim-down-b {
+  animation: islaMorphInDownB 230ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.isla-morph-out.is-up-a {
+  animation: islaMorphOutUpA 210ms ease-out forwards;
+}
+.isla-morph-out.is-up-b {
+  animation: islaMorphOutUpB 210ms ease-out forwards;
+}
+.isla-morph-out.is-down-a {
+  animation: islaMorphOutDownA 210ms ease-out forwards;
+}
+.isla-morph-out.is-down-b {
+  animation: islaMorphOutDownB 210ms ease-out forwards;
+}
+
+@keyframes islaMorphInUpA {
+  0% { opacity: 0; transform: translateY(8px) scale(0.82); filter: blur(6px); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0px); }
+}
+@keyframes islaMorphInUpB {
+  0% { opacity: 0; transform: translateY(8px) scale(0.82); filter: blur(6px); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0px); }
+}
+@keyframes islaMorphInDownA {
+  0% { opacity: 0; transform: translateY(-8px) scale(0.82); filter: blur(6px); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0px); }
+}
+@keyframes islaMorphInDownB {
+  0% { opacity: 0; transform: translateY(-8px) scale(0.82); filter: blur(6px); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0px); }
+}
+
+@keyframes islaMorphOutUpA {
+  0% { opacity: 0.9; transform: translateY(0) scale(1); filter: blur(0px); }
+  100% { opacity: 0; transform: translateY(-8px) scale(0.8); filter: blur(6px); }
+}
+@keyframes islaMorphOutUpB {
+  0% { opacity: 0.9; transform: translateY(0) scale(1); filter: blur(0px); }
+  100% { opacity: 0; transform: translateY(-8px) scale(0.8); filter: blur(6px); }
+}
+@keyframes islaMorphOutDownA {
+  0% { opacity: 0.9; transform: translateY(0) scale(1); filter: blur(0px); }
+  100% { opacity: 0; transform: translateY(8px) scale(0.8); filter: blur(6px); }
+}
+@keyframes islaMorphOutDownB {
+  0% { opacity: 0.9; transform: translateY(0) scale(1); filter: blur(0px); }
+  100% { opacity: 0; transform: translateY(8px) scale(0.8); filter: blur(6px); }
 }
 
 .isla-waveform.is-paused .wave-bar {

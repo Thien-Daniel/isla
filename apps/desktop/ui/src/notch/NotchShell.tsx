@@ -5,7 +5,9 @@ import {
   AirPlayIcon,
   AirplaneIcon,
   AudioWaveform,
+  BatteryCapsuleBadge,
   BatteryRing,
+  BlurMorphDigits,
   BrightnessSunIcon,
   CallCameraIcon,
   CallHangupIcon,
@@ -14,6 +16,7 @@ import {
   CallPhoneIcon,
   CallSpeakerIcon,
   CameraSensorIcon,
+  ChargingBoltIcon,
   ClipboardLayersIcon,
   CopyCheckCircleIcon,
   Earbuds3DIcon,
@@ -35,6 +38,7 @@ import {
   VolumeSpeakerIcon,
 } from "./icons";
 import {
+  BatteryStatusSnapshot,
   BluetoothAudioSnapshot,
   LiveOsSnapshot,
   MediaCommandPayload,
@@ -126,6 +130,7 @@ type ExpandedOverlay =
   | "call_left"
   | "timer_setup"
   | "timer_running"
+  | "timer_running_right"
   | "connected"
   | "connected_right"
   | "privacy_alert"
@@ -135,6 +140,8 @@ type ExpandedOverlay =
   | "hud_copy"
   | "hud_airplane"
   | "hud_wifi"
+  | "hud_charging"
+  | "hud_low_battery"
   | "launcher";
 
 export function NotchShell() {
@@ -156,6 +163,11 @@ export function NotchShell() {
     connected: true,
     has_internet: true,
     network_name: null,
+  });
+  const [battery, setBattery] = createSignal<BatteryStatusSnapshot>({
+    has_battery: false,
+    percent: 100,
+    is_charging: false,
   });
 
   // 1:1 Apple Timer Dial & Countdown state
@@ -206,6 +218,8 @@ export function NotchShell() {
   let lastMeetingKey = "";
   let prevPrivacy: PrivacyDotsSnapshot = { camera: false, microphone: false, location: false };
   let prevNetwork: NetworkStatusSnapshot | null = null;
+  let prevBattery: BatteryStatusSnapshot | null = null;
+  let lowBatteryAlertThreshold = 100;
 
   const rightBubbleKind = createMemo<"timer" | "bluetooth" | null>(() => {
     const hasPrimary = Boolean(media() || meeting());
@@ -255,6 +269,7 @@ export function NotchShell() {
     if (expanded === "call_left" && meeting()) return "call_left";
     if (expanded === "timer_setup") return "timer_setup";
     if (expanded === "timer_running" && timerActive()) return "timer_running";
+    if (expanded === "timer_running_right" && timerActive()) return "timer_running_right";
     if (expanded === "connected" && bluetooth()?.connected) return "connected";
     if (expanded === "connected_right" && bluetooth()?.connected) return "connected_right";
     if (expanded === "privacy_alert" && hasAnyPrivacy()) return "privacy_alert";
@@ -264,9 +279,20 @@ export function NotchShell() {
     if (expanded === "hud_copy") return "hud_copy";
     if (expanded === "hud_airplane") return "hud_airplane";
     if (expanded === "hud_wifi") return "hud_wifi";
+    if (expanded === "hud_charging") return "hud_charging";
+    if (expanded === "hud_low_battery") return "hud_low_battery";
     if (expanded === "launcher") return "launcher";
     return underlyingCompactState();
   });
+
+  function hasAdjacentSideBubble(state: NotchVisualState): boolean {
+    return (
+      state === "during_playback" ||
+      state === "call_with_bt" ||
+      state === "playing_with_call" ||
+      state === "during_playback_with_call"
+    );
+  }
 
   function clearMotionTimers() {
     window.clearTimeout(squishTimer);
@@ -281,8 +307,9 @@ export function NotchShell() {
 
   /**
    * Collapses any expanded card:
-   * - `connected_right` shrinks directly back into the RIGHT earbuds bubble!
-   * - Other cards shrink into `Normal` first (205ms), then stretch wings out (350ms).
+   * - Side-bubble cards (`connected_right`, `call_left`, `timer_running_right`) shrink straight back
+   *   into their respective side circle when still active!
+   * - All other cards shrink into `Normal` pill first (205ms), then stretch wings/bubbles out (355ms).
    */
   function collapseExpanded() {
     const current = expandedTarget();
@@ -291,6 +318,11 @@ export function NotchShell() {
     clearMotionTimers();
 
     if (current === "connected_right" && (media() || meeting()) && bluetooth()?.connected) {
+      setExpandedTarget("none");
+      return;
+    }
+
+    if (current === "timer_running_right" && (media() || meeting()) && timerActive()) {
       setExpandedTarget("none");
       return;
     }
@@ -315,26 +347,92 @@ export function NotchShell() {
     }
   }
 
-  function openExpanded(target: ExpandedOverlay) {
+  /**
+   * Unified Dynamic Island transition engine:
+   * 1. Volume <-> Brightness <-> SilentMode share identical 356x74 geometry -> cross-switch in place!
+   * 2. Expanding directly from a side circular bubble (`call_left`, `connected_right`,
+   *    `timer_running_right`) blooms straight out of that bubble!
+   * 3. Switching between ANY different expanded modes (e.g. `timer_setup` -> `timer_running`,
+   *    `launcher` -> `timer_setup`) OR expanding the Main Island when an adjacent circular bubble
+   *    is present -> pulls back / absorbs the side bubble into the original Normal pill FIRST
+   *    (165ms), then smoothly blooms into the target banner!
+   */
+  function openExpanded(target: ExpandedOverlay, autoDismissMs?: number) {
+    window.clearTimeout(hudDismissTimer);
+
+    const curExpanded = expandedTarget();
+    const curCompact = underlyingCompactState();
+
+    const sameSizeHudGroup =
+      (target === "hud_volume" || target === "hud_brightness" || target === "hud_silent") &&
+      (curExpanded === "hud_volume" ||
+        curExpanded === "hud_brightness" ||
+        curExpanded === "hud_silent");
+
+    if ((curExpanded === target || sameSizeHudGroup) && !squishing() && !collapsingStage1()) {
+      setExpandedTarget(target);
+      if (autoDismissMs) {
+        hudDismissTimer = window.setTimeout(() => {
+          if (expandedTarget() === target) collapseExpanded();
+        }, autoDismissMs);
+      }
+      return;
+    }
+
+    const isDirectSideBloom =
+      curExpanded === "none" &&
+      (target === "call_left" || target === "connected_right" || target === "timer_running_right");
+
+    const needsAbsorbToPill =
+      !isDirectSideBloom &&
+      (curExpanded !== "none" || hasAdjacentSideBubble(curCompact));
+
     clearMotionTimers();
+
+    if (needsAbsorbToPill) {
+      // Keep Jelly Goo briefly enabled while the side bubble gets sucked into the center pill!
+      if (hasAdjacentSideBubble(curCompact)) {
+        setUseGoo(true);
+      }
+      setCollapsingStage1(true);
+      setExpandedTarget(target);
+      collapseTimer1 = window.setTimeout(() => {
+        setCollapsingStage1(false);
+        setBlooming(true);
+        bloomTimer = window.setTimeout(() => setBlooming(false), 380);
+      }, 170);
+
+      if (autoDismissMs) {
+        hudDismissTimer = window.setTimeout(() => {
+          if (expandedTarget() === target) collapseExpanded();
+        }, autoDismissMs + 170);
+      }
+      return;
+    }
+
     setExpandedTarget(target);
+    if (autoDismissMs) {
+      hudDismissTimer = window.setTimeout(() => {
+        if (expandedTarget() === target) collapseExpanded();
+      }, autoDismissMs);
+    }
   }
 
   /**
-   * "Co lại rồi dãn ra" (Squish -> Bloom -> Hold -> Auto-Collapse) with smart cross-switching:
-   * Because Volume, Brightness, and SilentMode share the exact same 356x74 capsule geometry,
-   * switching between them while already open cross-fades directly in place without collapsing!
+   * "Co lại rồi dãn ra" (Squish -> Bloom -> Hold -> Auto-Collapse) with smart cross-switching
+   * for Volume, Brightness, SilentMode, Copy, Battery & Network HUDs.
    */
   function triggerSquishBloom(target: ExpandedOverlay, autoDismissMs?: number) {
     window.clearTimeout(hudDismissTimer);
 
+    const curExpanded = expandedTarget();
     const sameSizeHudGroup =
       (target === "hud_volume" || target === "hud_brightness" || target === "hud_silent") &&
-      (expandedTarget() === "hud_volume" ||
-        expandedTarget() === "hud_brightness" ||
-        expandedTarget() === "hud_silent");
+      (curExpanded === "hud_volume" ||
+        curExpanded === "hud_brightness" ||
+        curExpanded === "hud_silent");
 
-    if ((expandedTarget() === target || sameSizeHudGroup) && !squishing() && !collapsingStage1()) {
+    if ((curExpanded === target || sameSizeHudGroup) && !squishing() && !collapsingStage1()) {
       setExpandedTarget(target);
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
@@ -345,6 +443,25 @@ export function NotchShell() {
     }
 
     clearMotionTimers();
+
+    // If currently expanded in a different mode, pull back to Normal pill cleanly before blooming
+    if (curExpanded !== "none") {
+      setCollapsingStage1(true);
+      setExpandedTarget(target);
+      collapseTimer1 = window.setTimeout(() => {
+        setCollapsingStage1(false);
+        setBlooming(true);
+        bloomTimer = window.setTimeout(() => setBlooming(false), 390);
+      }, 165);
+
+      if (autoDismissMs) {
+        hudDismissTimer = window.setTimeout(() => {
+          if (expandedTarget() === target) collapseExpanded();
+        }, autoDismissMs + 165);
+      }
+      return;
+    }
+
     setSquishing(true);
     setExpandedTarget(target);
 
@@ -352,12 +469,12 @@ export function NotchShell() {
       setSquishing(false);
       setBlooming(true);
       bloomTimer = window.setTimeout(() => setBlooming(false), 400);
-    }, 120);
+    }, 125);
 
     if (autoDismissMs) {
       hudDismissTimer = window.setTimeout(() => {
         if (expandedTarget() === target) collapseExpanded();
-      }, autoDismissMs + 120);
+      }, autoDismissMs + 125);
     }
   }
 
@@ -369,6 +486,10 @@ export function NotchShell() {
     openExpanded(media() ? "call_left" : "call_card");
   }
 
+  function openTimerRunningBanner() {
+    openExpanded(rightBubbleKind() === "timer" ? "timer_running_right" : "timer_running");
+  }
+
   createEffect(() => {
     const state = visualState();
     window.clearTimeout(gooOffTimer);
@@ -378,6 +499,7 @@ export function NotchShell() {
       state === "playing_with_call" ||
       state === "call_with_bt" ||
       state === "connected_right" ||
+      state === "timer_running_right" ||
       state === "call_left"
     ) {
       setUseGoo(true);
@@ -438,7 +560,7 @@ export function NotchShell() {
           if (prev <= 1) {
             setTimerRunning(false);
             playTimerChime();
-            openExpanded("timer_running");
+            openTimerRunningBanner();
             return 0;
           }
           return prev - 1;
@@ -546,6 +668,32 @@ export function NotchShell() {
         }
         prevNetwork = nextNet;
       }
+
+      // Live Windows Battery Charging & Low Battery HUD triggers
+      if (snap.battery && snap.battery.has_battery) {
+        const nextBat = snap.battery;
+        setBattery(nextBat);
+        if (prevBattery) {
+          if (nextBat.is_charging && !prevBattery.is_charging) {
+            lowBatteryAlertThreshold = 100;
+            triggerSquishBloom("hud_charging", 3600);
+          } else if (!nextBat.is_charging) {
+            if (nextBat.percent > 22) {
+              lowBatteryAlertThreshold = 100;
+            } else if (nextBat.percent <= 10 && lowBatteryAlertThreshold > 10) {
+              lowBatteryAlertThreshold = 10;
+              triggerSquishBloom("hud_low_battery", 4800);
+            } else if (nextBat.percent <= 20 && lowBatteryAlertThreshold > 20) {
+              lowBatteryAlertThreshold = 20;
+              triggerSquishBloom("hud_low_battery", 4600);
+            }
+          }
+        } else if (!nextBat.is_charging && nextBat.percent <= 20) {
+          // Record initial threshold so we don't spam immediately on startup unless it drops further
+          lowBatteryAlertThreshold = nextBat.percent <= 10 ? 10 : 20;
+        }
+        prevBattery = nextBat;
+      }
     };
 
     const applyHudEvent = (ev: SystemHudEventPayload) => {
@@ -631,10 +779,10 @@ export function NotchShell() {
     const nextMins = Math.max(1, Math.min(60, dialDragStartMins - totalDx / DIAL_STEP_PX));
     setDialMinutes(nextMins);
 
-    // Subtle Apple-style motion blur proportional to swipe velocity
-    const blur = Math.min(1.9, Math.max(0.35, velocity * 1.15));
+    // True Apple horizontal directional motion blur proportional to swipe velocity (X-axis only!)
+    const blur = Math.min(4.2, Math.max(0.85, velocity * 2.4));
     setDialBlurPx(blur);
-    scheduleDialBlurClear(95);
+    scheduleDialBlurClear(100);
   }
 
   function handleDialPointerUp(e: PointerEvent) {
@@ -655,8 +803,8 @@ export function NotchShell() {
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     const step = delta > 0 ? 1 : -1;
     setDialMinutes((prev) => Math.max(1, Math.min(60, Math.round(prev) + step)));
-    setDialBlurPx(0.9);
-    scheduleDialBlurClear(140);
+    setDialBlurPx(2.2);
+    scheduleDialBlurClear(150);
   }
 
   function startConfiguredTimer(e: MouseEvent) {
@@ -666,6 +814,7 @@ export function NotchShell() {
     setTimerRemainingSecs(mins * 60);
     setTimerActive(true);
     setTimerRunning(true);
+    // Unified choreography: timer_setup -> shrinks back to original pill (170ms) -> blooms into timer_running!
     openExpanded("timer_running");
   }
 
@@ -750,6 +899,8 @@ export function NotchShell() {
       state === "timer_running" ||
       state === "hud_airplane" ||
       state === "hud_wifi" ||
+      state === "hud_charging" ||
+      state === "hud_low_battery" ||
       state === "hud_copy" ||
       state === "launcher"
     ) {
@@ -780,10 +931,10 @@ export function NotchShell() {
   function handleBubbleClick(e: MouseEvent) {
     e.stopPropagation();
     const state = visualState();
-    if (state === "connected_right") {
+    if (state === "connected_right" || state === "timer_running_right") {
       collapseExpanded();
     } else if (rightBubbleKind() === "timer") {
-      openExpanded("timer_running");
+      openTimerRunningBanner();
     } else if (bluetooth()?.connected) {
       openBluetoothBanner();
     }
@@ -955,6 +1106,34 @@ export function NotchShell() {
     );
   }
 
+  function renderTimerRunningCard() {
+    return (
+      <div class="isla-timer-running" onClick={(e) => e.stopPropagation()}>
+        <div class="isla-timer-run-actions">
+          <button
+            class="isla-timer-circle-btn is-pause"
+            aria-label={timerRunning() ? "Pause Timer" : "Resume Timer"}
+            title={timerRunning() ? "Tạm dừng" : "Tiếp tục"}
+            onClick={toggleTimerPause}
+          >
+            <Show when={timerRunning()} fallback={<TimerPlayIcon />}>
+              <TimerPauseIcon />
+            </Show>
+          </button>
+          <button
+            class="isla-timer-circle-btn is-cancel"
+            aria-label="Cancel Timer"
+            title="Hủy hẹn giờ"
+            onClick={cancelTimer}
+          >
+            <TimerCancelIcon />
+          </button>
+        </div>
+        <BlurMorphDigits value={formatElapsed(timerRemainingSecs())} class="isla-timer-run-digits" />
+      </div>
+    );
+  }
+
   return (
     <main
       class="isla-stage"
@@ -981,6 +1160,10 @@ export function NotchShell() {
               result="goo"
             />
             <feComposite in="SourceGraphic" in2="goo" operator="atop" />
+          </filter>
+          {/* True Apple Horizontal Directional Motion Blur for Timer Dial swipe */}
+          <filter id="isla-dial-motion-blur" x="-15%" y="-10%" width="130%" height="120%">
+            <feGaussianBlur in="SourceGraphic" stdDeviation={`${dialBlurPx().toFixed(2)} 0`} />
           </filter>
         </defs>
       </svg>
@@ -1221,6 +1404,43 @@ export function NotchShell() {
               </div>
             </Show>
 
+            {/* 1:1 Battery Charging & Low Battery HUD (`hud_charging`, `hud_low_battery`) */}
+            <Show
+              when={visualState() === "hud_charging" || visualState() === "hud_low_battery"}
+            >
+              {() => {
+                const isCharging = () => visualState() === "hud_charging";
+                return (
+                  <div class="isla-battery-hud" onClick={() => collapseExpanded()}>
+                    <div class="isla-battery-hud-left">
+                      <div class="isla-battery-hud-top">
+                        <span
+                          class={`isla-battery-dot ${isCharging() ? "is-green" : "is-red"}`}
+                        />
+                        <span
+                          class={`isla-battery-pct ${isCharging() ? "is-green" : "is-red"}`}
+                        >
+                          {battery().percent}%
+                        </span>
+                      </div>
+                      <span class="isla-battery-status-text">
+                        {isCharging() ? "Charging" : "Low Battery"}
+                      </span>
+                    </div>
+                    <div class="isla-battery-hud-right">
+                      <Show when={isCharging()}>
+                        <ChargingBoltIcon />
+                      </Show>
+                      <BatteryCapsuleBadge
+                        percent={battery().percent}
+                        charging={isCharging()}
+                      />
+                    </div>
+                  </div>
+                );
+              }}
+            </Show>
+
             {/* Compact Timer on Main Island (when NO media/call is active) */}
             <Show when={visualState() === "timer_compact" && timerActive()}>
               <div class="isla-compact-row">
@@ -1234,7 +1454,7 @@ export function NotchShell() {
               </div>
             </Show>
 
-            {/* 1:1 Set Timer Dial Picker (Apple Swipe Motion Blur) */}
+            {/* 1:1 Set Timer Dial Picker (Apple Horizontal Directional Blur + Numeric Blur Morph) */}
             <Show when={visualState() === "timer_setup"}>
               <div class="isla-timer-setup" onClick={(e) => e.stopPropagation()}>
                 <div
@@ -1250,7 +1470,7 @@ export function NotchShell() {
                     class={`isla-dial-track ${!dialDragging() ? "is-snapping" : ""}`}
                     style={{
                       transform: `translateX(${-((dialMinutes() - 1) * DIAL_STEP_PX + DIAL_STEP_PX / 2)}px)`,
-                      filter: dialBlurPx() > 0.05 ? `blur(${dialBlurPx().toFixed(2)}px)` : "none",
+                      filter: dialBlurPx() > 0.08 ? "url(#isla-dial-motion-blur)" : "none",
                     }}
                   >
                     <For each={DIAL_TICKS}>
@@ -1279,46 +1499,17 @@ export function NotchShell() {
                   <button class="isla-timer-start-btn" onClick={startConfiguredTimer}>
                     Start
                   </button>
-                  <span
+                  <BlurMorphDigits
+                    value={`${Math.round(dialMinutes())}:00`}
                     class="isla-timer-big-readout"
-                    style={{
-                      filter:
-                        dialBlurPx() > 0.1
-                          ? `blur(${(dialBlurPx() * 0.45).toFixed(2)}px)`
-                          : "none",
-                    }}
-                  >
-                    {Math.round(dialMinutes())}:00
-                  </span>
+                  />
                 </div>
               </div>
             </Show>
 
-            {/* 1:1 Active Running Timer Card (Pause, Cancel, Huge Orange Countdown) */}
+            {/* 1:1 Center-Origin Active Running Timer Card */}
             <Show when={visualState() === "timer_running" && timerActive()}>
-              <div class="isla-timer-running" onClick={(e) => e.stopPropagation()}>
-                <div class="isla-timer-run-actions">
-                  <button
-                    class="isla-timer-circle-btn is-pause"
-                    aria-label={timerRunning() ? "Pause Timer" : "Resume Timer"}
-                    title={timerRunning() ? "Tạm dừng" : "Tiếp tục"}
-                    onClick={toggleTimerPause}
-                  >
-                    <Show when={timerRunning()} fallback={<TimerPlayIcon />}>
-                      <TimerPauseIcon />
-                    </Show>
-                  </button>
-                  <button
-                    class="isla-timer-circle-btn is-cancel"
-                    aria-label="Cancel Timer"
-                    title="Hủy hẹn giờ"
-                    onClick={cancelTimer}
-                  >
-                    <TimerCancelIcon />
-                  </button>
-                </div>
-                <span class="isla-timer-run-digits">{formatElapsed(timerRemainingSecs())}</span>
-              </div>
+              {renderTimerRunningCard()}
             </Show>
 
             {/* Compact Meeting on Main Island (when NO media is playing) */}
@@ -1516,7 +1707,7 @@ export function NotchShell() {
             </Show>
           </div>
 
-          {/* Right Bubble: Timer icon when Timer running, OR Earbuds / `connected_right` */}
+          {/* Right Bubble: Timer (`timer_running_right`) OR Earbuds (`connected_right`) */}
           <div
             role="button"
             tabIndex={0}
@@ -1529,25 +1720,35 @@ export function NotchShell() {
             onClick={handleBubbleClick}
           >
             <Show
-              when={visualState() === "connected_right" && bluetooth()}
+              when={visualState() === "timer_running_right" && timerActive()}
               fallback={
-                <Show when={rightBubbleKind() === "timer"} fallback={<EarbudsIcon size={21} />}>
-                  <TimerDialIcon size={19} />
+                <Show
+                  when={visualState() === "connected_right" && bluetooth()}
+                  fallback={
+                    <Show
+                      when={rightBubbleKind() === "timer"}
+                      fallback={<EarbudsIcon size={21} />}
+                    >
+                      <TimerDialIcon size={19} />
+                    </Show>
+                  }
+                >
+                  {(bt) => (
+                    <div class="isla-connected">
+                      <div class="isla-connected-left">
+                        <Earbuds3DIcon size={44} />
+                        <div class="isla-connected-meta">
+                          <span class="isla-connected-sub">Connected</span>
+                          <span class="isla-connected-name">{bt().device_name}</span>
+                        </div>
+                      </div>
+                      <BatteryRing percent={bt().battery_percent ?? 100} size="large" />
+                    </div>
+                  )}
                 </Show>
               }
             >
-              {(bt) => (
-                <div class="isla-connected">
-                  <div class="isla-connected-left">
-                    <Earbuds3DIcon size={44} />
-                    <div class="isla-connected-meta">
-                      <span class="isla-connected-sub">Connected</span>
-                      <span class="isla-connected-name">{bt().device_name}</span>
-                    </div>
-                  </div>
-                  <BatteryRing percent={bt().battery_percent ?? 100} size="large" />
-                </div>
-              )}
+              {renderTimerRunningCard()}
             </Show>
           </div>
         </div>

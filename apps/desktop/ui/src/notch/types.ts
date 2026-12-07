@@ -39,12 +39,19 @@ export interface NetworkStatusSnapshot {
   network_name: string | null;
 }
 
+export interface BatteryStatusSnapshot {
+  has_battery: boolean;
+  percent: number;
+  is_charging: boolean;
+}
+
 export interface LiveOsSnapshot {
   media: MediaSessionSnapshot | null;
   bluetooth: BluetoothAudioSnapshot | null;
   privacy: PrivacyDotsSnapshot;
   meeting: MeetingSnapshot | null;
   network?: NetworkStatusSnapshot;
+  battery?: BatteryStatusSnapshot;
 }
 
 export type MeetingActionPayload =
@@ -72,6 +79,7 @@ export type NotchVisualState =
   | "timer_compact"
   | "timer_setup"
   | "timer_running"
+  | "timer_running_right"
   | "playing"
   | "playing_with_call"
   | "playdeck"
@@ -86,6 +94,8 @@ export type NotchVisualState =
   | "hud_copy"
   | "hud_airplane"
   | "hud_wifi"
+  | "hud_charging"
+  | "hud_low_battery"
   | "launcher";
 
 export type MiniAppId =

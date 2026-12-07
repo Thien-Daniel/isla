@@ -1,4 +1,4 @@
-import { Show, createUniqueId } from "solid-js";
+import { Index, Show, createEffect, createSignal, createUniqueId, onCleanup } from "solid-js";
 import { PrivacyDotsSnapshot } from "./types";
 
 /** 1:1 Compact flat-white (or black on white pill) AirPods Pro vector icon matching spec. */
@@ -559,39 +559,140 @@ export function TimerDialIcon(props: { size?: number }) {
   );
 }
 
-/** 1:1 Orange Pause bars inside Timer Running button. */
+/** 1:1 Enlarged bold Orange Pause bars inside 56px Timer Running button. */
 export function TimerPauseIcon() {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="5.5" y="4.2" width="4.6" height="15.6" rx="1.8" fill="#FF9F0A" />
-      <rect x="13.9" y="4.2" width="4.6" height="15.6" rx="1.8" fill="#FF9F0A" />
+    <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <rect x="6.2" y="4.8" width="5.6" height="18.4" rx="2.2" fill="#FF9F0A" />
+      <rect x="16.2" y="4.8" width="5.6" height="18.4" rx="2.2" fill="#FF9F0A" />
     </svg>
   );
 }
 
-/** 1:1 Orange Play triangle when Timer is paused. */
+/** 1:1 Enlarged bold Orange Play triangle inside 56px Timer Running button. */
 export function TimerPlayIcon() {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
       <path
-        d="M7.5 4.8C6.6 4.28 5.5 4.92 5.5 5.95V18.05C5.5 19.08 6.6 19.72 7.5 19.2L18.4 13.15C19.3 12.64 19.3 11.36 18.4 10.85L7.5 4.8Z"
+        d="M8.6 5.4C7.4 4.72 6.0 5.56 6.0 6.92V21.08C6.0 22.44 7.4 23.28 8.6 22.6L21.5 15.52C22.7 14.86 22.7 13.14 21.5 12.48L8.6 5.4Z"
         fill="#FF9F0A"
       />
     </svg>
   );
 }
 
-/** 1:1 White Close (×) icon inside Timer Running cancel button. */
+/** 1:1 Enlarged bold White Close (×) icon inside 56px Timer Running cancel button. */
 export function TimerCancelIcon() {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
       <path
-        d="M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5"
+        d="M7.2 7.2L20.8 20.8M20.8 7.2L7.2 20.8"
         stroke="#FFFFFF"
-        stroke-width="2.3"
+        stroke-width="2.9"
         stroke-linecap="round"
       />
     </svg>
+  );
+}
+
+/** 1:1 White Lightning Bolt icon for Battery Charging HUD. */
+export function ChargingBoltIcon() {
+  return (
+    <svg width="20" height="28" viewBox="0 0 20 28" fill="none" aria-hidden="true">
+      <path
+        d="M12.2 1.2L2.4 15.4H9.4L7.8 26.8L17.6 12.6H10.6L12.2 1.2Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
+/**
+ * 1:1 Stylized Pill Battery Badge from user spec:
+ * Outer rounded capsule halo (#6E6E73 when Charging, #2C2C2E when Low Battery)
+ * with recessed dark battery body, terminal nub, and mint-emerald liquid fill bar.
+ */
+export function BatteryCapsuleBadge(props: { percent: number; charging: boolean }) {
+  const clamped = () => Math.max(4, Math.min(100, Math.round(props.percent)));
+  const fillWidth = () => Math.max(5.5, (clamped() / 100) * 38);
+
+  return (
+    <div class={`isla-batt-pill-halo ${props.charging ? "is-charging" : "is-low"}`}>
+      <svg width="56" height="28" viewBox="0 0 56 28" fill="none" aria-hidden="true">
+        {/* Battery main body */}
+        <rect x="2" y="2" width="46" height="24" rx="7" fill="#1C1C1E" />
+        {/* Inner liquid charge bar */}
+        <rect
+          x="6"
+          y="6"
+          width={fillWidth()}
+          height="16"
+          rx="4"
+          fill="#00EE90"
+          class="isla-batt-liquid-fill"
+        />
+        {/* Battery right terminal nub */}
+        <rect x="50" y="9" width="4.2" height="10" rx="2.1" fill="#1C1C1E" />
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * Apple SwiftUI `.contentTransition(.numericText())` Blur Morph digit renderer.
+ * Each individual digit blurs, scales, and glides cleanly into the next digit while
+ * unchanged digits and colons stay completely steady!
+ */
+function BlurMorphSlot(props: { char: string }) {
+  const [shown, setShown] = createSignal(props.char);
+  const [prev, setPrev] = createSignal<string | null>(null);
+  const [morphKey, setMorphKey] = createSignal(0);
+  const [dir, setDir] = createSignal<"up" | "down">("up");
+  let clearTimer: number | undefined;
+
+  createEffect(() => {
+    const next = props.char;
+    const cur = shown();
+    if (next !== cur) {
+      const nNum = Number(next);
+      const cNum = Number(cur);
+      if (!Number.isNaN(nNum) && !Number.isNaN(cNum)) {
+        setDir(nNum > cNum ? "up" : "down");
+      }
+      setPrev(cur);
+      setShown(next);
+      setMorphKey((k) => k + 1);
+      window.clearTimeout(clearTimer);
+      clearTimer = window.setTimeout(() => setPrev(null), 240);
+    }
+  });
+
+  onCleanup(() => window.clearTimeout(clearTimer));
+
+  const parity = () => (morphKey() % 2 === 0 ? "a" : "b");
+
+  return (
+    <span class={`isla-morph-slot ${props.char === ":" ? "is-colon" : ""}`}>
+      <Show when={prev() !== null}>
+        <span class={`isla-morph-out is-${dir()}-${parity()}`} aria-hidden="true">
+          {prev()}
+        </span>
+      </Show>
+      <span
+        class={`isla-morph-in ${morphKey() > 0 ? `is-anim-${dir()}-${parity()}` : ""}`}
+      >
+        {shown()}
+      </span>
+    </span>
+  );
+}
+
+export function BlurMorphDigits(props: { value: string; class?: string }) {
+  const chars = () => props.value.split("");
+  return (
+    <span class={`isla-morph-digits ${props.class ?? ""}`}>
+      <Index each={chars()}>{(ch) => <BlurMorphSlot char={ch()} />}</Index>
+    </span>
   );
 }
 

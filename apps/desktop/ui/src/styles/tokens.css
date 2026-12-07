@@ -67,6 +67,10 @@
   --notch-wifi-h: 148px;
   --notch-wifi-r: 34px;
 
+  --notch-battery-w: 356px;
+  --notch-battery-h: 80px;
+  --notch-battery-r: 40px;
+
   --notch-launcher-w: 416px;
 
   --notch-hud-w: 356px;

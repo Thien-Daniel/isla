@@ -24,6 +24,8 @@ mod windows_network;
 #[cfg(windows)]
 mod windows_overlay;
 #[cfg(windows)]
+mod windows_power;
+#[cfg(windows)]
 mod windows_privacy;
 
 pub const GLOBAL_EXIT_HOTKEY_LABEL: &str = "Ctrl+Alt+Shift+F11";
@@ -138,6 +140,13 @@ pub struct NetworkStatusSnapshot {
     pub network_name: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatteryStatusSnapshot {
+    pub has_battery: bool,
+    pub percent: u8,
+    pub is_charging: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LiveOsSnapshot {
     pub media: Option<MediaSessionSnapshot>,
@@ -145,6 +154,7 @@ pub struct LiveOsSnapshot {
     pub privacy: PrivacyDotsSnapshot,
     pub meeting: Option<MeetingSnapshot>,
     pub network: NetworkStatusSnapshot,
+    pub battery: BatteryStatusSnapshot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -211,6 +221,18 @@ pub fn poll_live_os_state() -> LiveOsSnapshot {
         privacy,
         meeting,
         network: poll_network_status(),
+        battery: poll_battery_status(),
+    }
+}
+
+pub fn poll_battery_status() -> BatteryStatusSnapshot {
+    #[cfg(windows)]
+    {
+        windows_power::poll_battery_status()
+    }
+    #[cfg(not(windows))]
+    {
+        BatteryStatusSnapshot::default()
     }
 }
 
