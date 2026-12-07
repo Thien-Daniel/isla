@@ -316,7 +316,7 @@
   transform: translateX(-50%);
   width: var(--notch-hud-w);
   height: var(--notch-hud-h);
-  padding: 6px 22px 0 22px;
+  padding: 0 24px;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -350,10 +350,14 @@
 .isla-hud-pct {
   font-size: 13.5px;
   font-weight: 500;
+  line-height: 1;
   color: #f2f2f7;
   font-variant-numeric: tabular-nums;
-  min-width: 40px;
-  text-align: right;
+  min-width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  white-space: nowrap;
 }
 
 /* ============================================================================
@@ -366,7 +370,7 @@
   transform: translateX(-50%);
   width: var(--notch-hud-w);
   height: var(--notch-hud-h);
-  padding: 0 20px 0 22px;
+  padding: 0 20px 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -393,7 +397,8 @@
 .isla-hud-silent-meta {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+  line-height: 1.15;
 }
 
 .isla-hud-silent-label {
@@ -411,13 +416,17 @@
 .isla-hud-silent-btn {
   appearance: none;
   border: none;
-  height: 32px;
-  padding: 0 16px;
-  border-radius: 16px;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 17px;
   background: var(--isla-pill-btn-bg);
   color: #ffffff;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   transition: background 150ms ease, transform 140ms var(--spring-size);
 }
@@ -441,7 +450,7 @@
   transform: translateX(-50%);
   width: var(--notch-copy-w);
   height: var(--notch-copy-h);
-  padding: 0 18px 0 20px;
+  padding: 0 17px 0 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -557,14 +566,18 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 11px 0 7px;
+  padding: 0 11px 0 6px;
   animation: islaPureFade 200ms var(--ease-fade);
+}
+
+.isla-compact-row.is-connect {
+  padding: 0 5px 0 9px;
 }
 
 .isla-compact-right {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .isla-compact-art {
@@ -596,9 +609,9 @@
 }
 
 .isla-pdot {
-  width: 7.5px;
-  height: 7.5px;
-  border-radius: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 6px;
   flex-shrink: 0;
   animation: islaDotPop 240ms var(--spring-wings);
 }
@@ -610,17 +623,17 @@
 
 .isla-pdot.is-camera {
   background: var(--isla-dot-camera);
-  box-shadow: 0 0 7px rgba(48, 209, 88, 0.65);
+  box-shadow: 0 0 5px rgba(48, 209, 88, 0.55);
 }
 
 .isla-pdot.is-mic {
   background: var(--isla-dot-mic);
-  box-shadow: 0 0 7px rgba(255, 159, 10, 0.65);
+  box-shadow: 0 0 5px rgba(255, 159, 10, 0.55);
 }
 
 .isla-pdot.is-location {
   background: var(--isla-dot-location);
-  box-shadow: 0 0 7px rgba(10, 132, 255, 0.65);
+  box-shadow: 0 0 5px rgba(10, 132, 255, 0.55);
 }
 
 .isla-privacy-alert {
@@ -674,7 +687,7 @@
   transform: translateX(-50%);
   width: var(--notch-playdeck-w);
   height: var(--notch-playdeck-h);
-  padding: 19px 22px 15px;
+  padding: 18px 22px 15px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -757,6 +770,7 @@
 .isla-time {
   font-size: 11px;
   font-weight: 500;
+  line-height: 1;
   color: var(--isla-text-tertiary);
   font-variant-numeric: tabular-nums;
   min-width: 31px;
@@ -857,7 +871,7 @@
   transform: translateX(-50%);
   width: var(--notch-connected-w);
   height: var(--notch-connected-h);
-  padding: 0 18px 0 20px;
+  padding: 0 15px 0 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -871,10 +885,17 @@
   min-width: 0;
 }
 
+.isla-airpods-3d {
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
 .isla-connected-meta {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+  line-height: 1.2;
   min-width: 0;
 }
 
@@ -943,15 +964,19 @@
 }
 
 .isla-battery-arc { transition: stroke-dashoffset 450ms var(--ease-radius); }
-.isla-battery-label {
-  position: absolute;
-  color: var(--isla-battery-green);
-  font-weight: 600;
+.isla-battery-svg-text {
+  fill: var(--isla-battery-green);
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  letter-spacing: -0.02em;
 }
-.isla-battery-ring.is-mini .isla-battery-label { font-size: 8.5px; font-weight: 700; }
-.isla-battery-ring.is-large .isla-battery-label { font-size: 12px; }
+.isla-battery-ring.is-mini .isla-battery-svg-text {
+  font-size: 8.5px;
+  font-weight: 600;
+}
+.isla-battery-ring.is-large .isla-battery-svg-text {
+  font-size: 13px;
+  font-weight: 500;
+}
 
 @keyframes islaPureFade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes islaDelayedFade { 0%, 24% { opacity: 0; } 100% { opacity: 1; } }

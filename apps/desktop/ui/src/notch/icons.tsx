@@ -1,24 +1,88 @@
-import { Show } from "solid-js";
+import { Show, createUniqueId } from "solid-js";
 import { PrivacyDotsSnapshot } from "./types";
 
+/** 1:1 Compact flat-white AirPods Pro vector icon matching spec (symmetric pair with silicone tips & vents). */
 export function EarbudsIcon(props: { size?: number }) {
-  const size = () => props.size ?? 22;
+  const size = () => props.size ?? 21;
+  const maskId = createUniqueId();
   return (
-    <svg width={size()} height={size()} viewBox="0 0 36 36" fill="none" aria-hidden="true">
-      <path
-        d="M12.2 7.8C9.0 7.8 6.6 10.2 6.6 13.4C6.6 15.8 7.9 17.7 9.9 18.4V27.4C9.9 28.4 10.7 29.2 11.7 29.2C12.7 29.2 13.5 28.4 13.5 27.4V18.3C15.3 17.5 16.6 15.7 16.6 13.4C16.6 10.2 14.8 7.8 12.2 7.8Z"
-        fill="#C7C7CC"
-      />
-      <ellipse cx="14.1" cy="12.8" rx="1.15" ry="1.75" fill="#141416" />
-      <rect x="11.1" y="21.8" width="1.1" height="4.0" rx="0.55" fill="#8E8E93" />
-
-      <path
-        d="M23.8 7.2C27.0 7.2 29.4 9.6 29.4 12.8C29.4 15.2 28.1 17.1 26.1 17.8V27.4C26.1 28.4 25.3 29.2 24.3 29.2C23.3 29.2 22.5 28.4 22.5 27.4V17.7C20.7 16.9 19.4 15.1 19.4 12.8C19.4 9.6 21.2 7.2 23.8 7.2Z"
-        fill="#FFFFFF"
-      />
-      <ellipse cx="21.9" cy="12.3" rx="1.2" ry="1.8" fill="#141416" />
-      <rect x="23.8" y="21.5" width="1.1" height="4.2" rx="0.55" fill="#D1D1D6" />
+    <svg width={size()} height={size()} viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <defs>
+        <mask id={maskId}>
+          <rect width="48" height="48" fill="black" />
+          {/* Main earbud dome */}
+          <path
+            d="M11.2 13.0C12.7 9.4 16.0 7.4 19.2 8.2C21.8 8.9 23.0 11.8 22.8 15.6C22.6 19.6 20.6 23.8 17.6 25.5C15.5 26.6 13.4 26.2 12.2 24.4L11.2 13.0Z"
+            fill="white"
+          />
+          {/* Crisp dark gap around the silicone ear tip */}
+          <ellipse
+            cx="10.4"
+            cy="20.4"
+            rx="5.1"
+            ry="6.7"
+            transform="rotate(-22 10.4 20.4)"
+            fill="black"
+            stroke="black"
+            stroke-width="3.4"
+          />
+          {/* Silicone ear tip */}
+          <ellipse
+            cx="10.4"
+            cy="20.4"
+            rx="5.0"
+            ry="6.6"
+            transform="rotate(-22 10.4 20.4)"
+            fill="white"
+          />
+          {/* Dark ear-canal opening inside silicone tip */}
+          <ellipse
+            cx="9.4"
+            cy="21.0"
+            rx="1.45"
+            ry="2.55"
+            transform="rotate(-22 9.4 21.0)"
+            fill="black"
+          />
+          {/* Dark acoustic vent pill on upper-inner dome */}
+          <rect
+            x="17.2"
+            y="11.4"
+            width="3.2"
+            height="1.85"
+            rx="0.92"
+            transform="rotate(-42 18.8 12.3)"
+            fill="black"
+          />
+          {/* Clean vertical rounded stem with angled top separation */}
+          <path
+            d="M13.2 28.2L18.1 26.5V39.2C18.1 40.5 17.0 41.5 15.65 41.5C14.3 41.5 13.2 40.5 13.2 39.2V28.2Z"
+            fill="white"
+          />
+        </mask>
+      </defs>
+      {/* Left earbud */}
+      <rect width="24" height="48" fill="#FFFFFF" mask={`url(#${maskId})`} />
+      {/* Exact symmetric Right earbud */}
+      <g transform="translate(48 0) scale(-1 1)">
+        <rect width="24" height="48" fill="#FFFFFF" mask={`url(#${maskId})`} />
+      </g>
     </svg>
+  );
+}
+
+/** 1:1 Photorealistic 3D AirPods Pro image for Expanded Connected card. */
+export function Earbuds3DIcon(props: { size?: number }) {
+  const size = () => props.size ?? 44;
+  return (
+    <img
+      src="/airpods-3d.png"
+      width={size()}
+      height={size()}
+      alt=""
+      draggable={false}
+      class="isla-airpods-3d"
+    />
   );
 }
 
@@ -220,8 +284,9 @@ export function CopyCheckCircleIcon() {
 export function BatteryRing(props: { percent: number; size: "mini" | "large" }) {
   const clamped = () => Math.max(0, Math.min(100, Math.round(props.percent)));
   const isLarge = () => props.size === "large";
-  const px = () => (isLarge() ? 48 : 22);
-  const stroke = () => (isLarge() ? 4.2 : 2.4);
+  const px = () => (isLarge() ? 50 : 24);
+  const stroke = () => (isLarge() ? 3.5 : 2.0);
+  const center = () => px() / 2;
   const radius = () => (px() - stroke()) / 2;
   const circumference = () => 2 * Math.PI * radius();
   const dashOffset = () => circumference() * (1 - clamped() / 100);
@@ -234,16 +299,16 @@ export function BatteryRing(props: { percent: number; size: "mini" | "large" }) 
     >
       <svg width={px()} height={px()} viewBox={`0 0 ${px()} ${px()}`}>
         <circle
-          cx={px() / 2}
-          cy={px() / 2}
+          cx={center()}
+          cy={center()}
           r={radius()}
           fill="none"
           stroke="var(--isla-battery-track)"
           stroke-width={stroke()}
         />
         <circle
-          cx={px() / 2}
-          cy={px() / 2}
+          cx={center()}
+          cy={center()}
           r={radius()}
           fill="none"
           stroke="var(--isla-battery-green)"
@@ -251,14 +316,20 @@ export function BatteryRing(props: { percent: number; size: "mini" | "large" }) 
           stroke-linecap="round"
           stroke-dasharray={`${circumference()}`}
           stroke-dashoffset={`${dashOffset()}`}
-          transform={`rotate(-90 ${px() / 2} ${px() / 2})`}
+          transform={`rotate(-90 ${center()} ${center()})`}
           class="isla-battery-arc"
         />
+        <text
+          x={center()}
+          y={center()}
+          dy="0.355em"
+          text-anchor="middle"
+          class="isla-battery-svg-text"
+        >
+          {clamped()}
+          <Show when={isLarge()}>%</Show>
+        </text>
       </svg>
-      <span class="isla-battery-label">
-        {clamped()}
-        <Show when={isLarge()}>%</Show>
-      </span>
     </div>
   );
 }

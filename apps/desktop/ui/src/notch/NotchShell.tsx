@@ -9,6 +9,7 @@ import {
   CameraSensorIcon,
   ClipboardLayersIcon,
   CopyCheckCircleIcon,
+  Earbuds3DIcon,
   EarbudsIcon,
   LocationSensorIcon,
   MicSensorIcon,
@@ -766,8 +767,8 @@ export function NotchShell() {
             {/* Compact Bluetooth: Connect */}
             <Show when={visualState() === "connect" && bluetooth()}>
               {(bt) => (
-                <div class="isla-compact-row">
-                  <EarbudsIcon size={20} />
+                <div class="isla-compact-row is-connect">
+                  <EarbudsIcon size={21} />
                   <div class="isla-compact-right">
                     <PrivacyDots privacy={privacy()} />
                     <BatteryRing percent={bt().battery_percent ?? 100} size="mini" />
@@ -882,7 +883,7 @@ export function NotchShell() {
               {(bt) => (
                 <div class="isla-connected">
                   <div class="isla-connected-left">
-                    <EarbudsIcon size={34} />
+                    <Earbuds3DIcon size={44} />
                     <div class="isla-connected-meta">
                       <span class="isla-connected-sub">Connected</span>
                       <span class="isla-connected-name">{bt().device_name}</span>
@@ -904,12 +905,12 @@ export function NotchShell() {
           >
             <Show
               when={visualState() === "connected_right" && bluetooth()}
-              fallback={<EarbudsIcon size={20} />}
+              fallback={<EarbudsIcon size={21} />}
             >
               {(bt) => (
                 <div class="isla-connected">
                   <div class="isla-connected-left">
-                    <EarbudsIcon size={34} />
+                    <Earbuds3DIcon size={44} />
                     <div class="isla-connected-meta">
                       <span class="isla-connected-sub">Connected</span>
                       <span class="isla-connected-name">{bt().device_name}</span>
