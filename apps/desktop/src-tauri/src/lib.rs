@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
-    configure_notch_overlay_hwnd, inspect_clipboard_preview, poll_audio_and_brightness,
-    poll_live_os_state, read_clipboard_sequence, send_media_command, set_lcd_brightness,
-    set_master_mute, set_master_volume, tick_overlay_cursor, LiveOsSnapshot, MediaControlCommand,
-    NotchHitBounds, SystemHudEvent,
+    configure_notch_overlay_hwnd, inspect_clipboard_preview, perform_meeting_action,
+    poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence, send_media_command,
+    set_lcd_brightness, set_master_mute, set_master_volume, tick_overlay_cursor, LiveOsSnapshot,
+    MediaControlCommand, MeetingAction, NotchHitBounds, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -100,6 +100,22 @@ async fn media_command(app: AppHandle, cmd: MediaControlCommand) -> Result<(), S
     tauri::async_runtime::spawn_blocking(move || {
         let res = send_media_command(cmd).map_err(|e| e.to_string());
         // Refresh media state right after command so Play/Pause & track skip reflect immediately
+        std::thread::sleep(Duration::from_millis(120));
+        let updated = poll_live_os_state();
+        if let Ok(mut guard) = app.state::<IslaAppState>().live_os.lock() {
+            *guard = updated.clone();
+        }
+        let _ = app.emit("isla://live-state", &updated);
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn meeting_action(app: AppHandle, action: MeetingAction) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = perform_meeting_action(action).map_err(|e| e.to_string());
         std::thread::sleep(Duration::from_millis(120));
         let updated = poll_live_os_state();
         if let Ok(mut guard) = app.state::<IslaAppState>().live_os.lock() {
@@ -361,6 +377,7 @@ pub fn run() {
             set_notch_expanded,
             get_live_state,
             media_command,
+            meeting_action,
             set_system_volume,
             set_system_mute,
             set_system_brightness,

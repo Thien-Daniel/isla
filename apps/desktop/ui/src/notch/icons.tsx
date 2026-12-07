@@ -1,9 +1,10 @@
 import { Show, createUniqueId } from "solid-js";
 import { PrivacyDotsSnapshot } from "./types";
 
-/** 1:1 Compact flat-white AirPods Pro vector icon matching spec (symmetric pair with silicone tips & vents). */
-export function EarbudsIcon(props: { size?: number }) {
+/** 1:1 Compact flat-white (or black on white pill) AirPods Pro vector icon matching spec. */
+export function EarbudsIcon(props: { size?: number; color?: string }) {
   const size = () => props.size ?? 21;
+  const fill = () => props.color ?? "#FFFFFF";
   const maskId = createUniqueId();
   return (
     <svg width={size()} height={size()} viewBox="0 0 48 48" fill="none" aria-hidden="true">
@@ -62,10 +63,10 @@ export function EarbudsIcon(props: { size?: number }) {
         </mask>
       </defs>
       {/* Left earbud */}
-      <rect width="24" height="48" fill="#FFFFFF" mask={`url(#${maskId})`} />
+      <rect width="24" height="48" fill={fill()} mask={`url(#${maskId})`} />
       {/* Exact symmetric Right earbud */}
       <g transform="translate(48 0) scale(-1 1)">
-        <rect width="24" height="48" fill="#FFFFFF" mask={`url(#${maskId})`} />
+        <rect width="24" height="48" fill={fill()} mask={`url(#${maskId})`} />
       </g>
     </svg>
   );
@@ -86,12 +87,12 @@ export function Earbuds3DIcon(props: { size?: number }) {
   );
 }
 
-export function AudioWaveform(props: { playing: boolean; compact?: boolean }) {
+export function AudioWaveform(props: { playing: boolean; compact?: boolean; tone?: "music" | "call" }) {
   return (
     <div
       class={`isla-waveform ${props.playing ? "is-playing" : "is-paused"} ${
         props.compact ? "is-compact" : ""
-      }`}
+      } ${props.tone === "call" ? "is-call-tone" : ""}`}
       aria-hidden="true"
     >
       <span class="wave-bar b1 is-edge" />
@@ -387,5 +388,147 @@ export function AirPlayIcon() {
       <circle cx="12" cy="11.2" r="1.35" fill="currentColor" stroke="none" />
       <path d="M12 15.4L16.3 20.8H7.7L12 15.4Z" fill="currentColor" stroke="none" />
     </svg>
+  );
+}
+
+/* ============================================================================
+   1:1 Live Meeting / Call Icons (Zoom, Discord, Meet, Teams, Zalo, Messenger)
+   ============================================================================ */
+
+/** Green active phone handset icon for compact left bubble & compact main call pill. */
+export function CallPhoneIcon(props: { size?: number; color?: string }) {
+  const size = () => props.size ?? 17;
+  const color = () => props.color ?? "#30D158";
+  return (
+    <svg width={size()} height={size()} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M6.62 10.79C8.06 13.62 10.38 15.94 13.21 17.38L15.41 15.18C15.69 14.9 16.08 14.82 16.43 14.93C17.55 15.3 18.75 15.5 20 15.5C20.55 15.5 21 15.95 21 16.5V20C21 20.55 20.55 21 20 21C10.61 21 3 13.39 3 4C3 3.45 3.45 3 4 3H7.5C8.05 3 8.5 3.45 8.5 4C8.5 5.25 8.7 6.45 9.07 7.57C9.18 7.92 9.1 8.31 8.82 8.59L6.62 10.79Z"
+        fill={color()}
+      />
+    </svg>
+  );
+}
+
+/** 1:1 Speaker-with-3-waves icon for Call Card when using PC speakers (right mockup). */
+export function CallSpeakerIcon() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <path
+        d="M4.5 10.8H8.4L13.5 6.4C14.15 5.85 15.1 6.32 15.1 7.18V20.82C15.1 21.68 14.15 22.15 13.5 21.6L8.4 17.2H4.5C3.78 17.2 3.2 16.62 3.2 15.9V12.1C3.2 11.38 3.78 10.8 4.5 10.8Z"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linejoin="round"
+      />
+      <path d="M18.0 10.8C19.3 12.6 19.3 15.4 18.0 17.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      <path d="M20.8 8.5C23.0 11.6 23.0 16.4 20.8 19.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      <path d="M23.6 6.2C26.7 10.6 26.7 17.4 23.6 21.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+/** 1:1 Microphone toggle icon (solid black on white when active; slash when muted). */
+export function CallMicIcon(props: { muted: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="8.8" y="3.2" width="6.4" height="10.8" rx="3.2" fill="currentColor" />
+      <path
+        d="M5.8 11.4C5.8 14.9 8.55 17.6 12 17.6C15.45 17.6 18.2 14.9 18.2 11.4"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+      />
+      <path d="M12 17.6V20.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      <path d="M9.2 20.8H14.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      <Show when={props.muted}>
+        <line x1="4" y1="4" x2="20" y2="20" stroke="#2C2C2E" stroke-width="3.6" stroke-linecap="round" />
+        <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </Show>
+    </svg>
+  );
+}
+
+/** 1:1 Video Camera icon for Call Card. */
+export function CallCameraIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="2.5" y="6.2" width="13.2" height="11.6" rx="2.8" fill="currentColor" />
+      <path
+        d="M16.9 10.2L20.8 7.7C21.45 7.28 22.3 7.75 22.3 8.52V15.48C22.3 16.25 21.45 16.72 20.8 16.3L16.9 13.8V10.2Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+/** 1:1 Horizontal Phone Hang-Up handset icon inside Red Pill. */
+export function CallHangupIcon() {
+  return (
+    <svg width="28" height="16" viewBox="0 0 32 16" fill="none" aria-hidden="true">
+      <path
+        d="M3.2 11.9C2.4 11.1 2.3 9.7 3.1 8.8C6.6 5.2 11.1 3.4 16 3.4C20.9 3.4 25.4 5.2 28.9 8.8C29.7 9.7 29.6 11.1 28.8 11.9L26.5 13.8C25.7 14.4 24.5 14.3 23.8 13.5L21.9 11.3C21.4 10.7 21.4 9.8 21.8 9.2C20.0 8.5 18.0 8.2 16 8.2C14.0 8.2 12.0 8.5 10.2 9.2C10.6 9.8 10.6 10.7 10.1 11.3L8.2 13.5C7.5 14.3 6.3 14.4 5.5 13.8L3.2 11.9Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+/** 1:1 Circular (i) Info button icon on top-right of Call Card. */
+export function CallInfoIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9.6" stroke="currentColor" stroke-width="1.5" />
+      <circle cx="12" cy="8.1" r="1.15" fill="currentColor" />
+      <path d="M12 11.2V16.4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+/** Circular platform avatar badge on top-left of Call Card (44x44). */
+export function MeetingAvatarBadge(props: { platformId: string; title: string }) {
+  const style = () => {
+    switch (props.platformId) {
+      case "zoom":
+        return { bg: "linear-gradient(145deg, #3B9EFF, #1A6DFF)", label: "Z" };
+      case "discord":
+        return { bg: "linear-gradient(145deg, #6E7BFF, #4E5BD6)", label: "D" };
+      case "meet":
+        return { bg: "linear-gradient(145deg, #22C55E, #0D9488)", label: "M" };
+      case "teams":
+        return { bg: "linear-gradient(145deg, #7B7FD1, #4F52B2)", label: "T" };
+      case "zalo":
+        return { bg: "linear-gradient(145deg, #1E88FF, #005CE6)", label: "Z" };
+      case "messenger":
+        return { bg: "linear-gradient(145deg, #00B2FF, #9B30FF)", label: "M" };
+      case "slack":
+        return { bg: "linear-gradient(145deg, #7C2D82, #4A154B)", label: "#" };
+      default:
+        return {
+          bg: "linear-gradient(145deg, #EA580C, #9A3412)",
+          label: (props.title.trim()[0] || "C").toUpperCase(),
+        };
+    }
+  };
+
+  return (
+    <div class="isla-call-avatar" style={{ background: style().bg }}>
+      <Show
+        when={props.platformId === "zoom" || props.platformId === "meet"}
+        fallback={
+          <Show
+            when={props.platformId === "discord"}
+            fallback={<span class="isla-call-avatar-letter">{style().label}</span>}
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true">
+              <path d="M19.27 5.33C17.94 4.71 16.5 4.26 15 4a.09.09 0 0 0-.07.03c-.18.33-.39.76-.53 1.09a16.09 16.09 0 0 0-4.8 0c-.14-.34-.35-.76-.54-1.09-.01-.02-.04-.03-.07-.03-1.5.26-2.93.71-4.27 1.33-.01 0-.02.01-.03.02-2.72 4.07-3.47 8.03-3.1 11.95 0 .02.01.04.03.05 1.8 1.32 3.53 2.12 5.24 2.65.03.01.06 0 .07-.02.4-.55.76-1.13 1.07-1.74.02-.04 0-.08-.04-.09-.57-.22-1.11-.48-1.64-.78-.04-.02-.04-.08-.01-.11.11-.08.22-.17.33-.25.02-.02.05-.02.07-.01 3.44 1.57 7.15 1.57 10.55 0 .02-.01.05-.01.07.01.11.09.22.17.33.26.04.03.04.09-.01.11-.52.31-1.07.56-1.64.78-.04.01-.05.06-.04.09.32.61.68 1.19 1.07 1.74.03.02.06.03.09.02 1.72-.53 3.45-1.33 5.25-2.65.02-.01.03-.03.03-.05.44-4.53-.73-8.46-3.1-11.95-.01-.01-.02-.02-.04-.02zM8.52 14.91c-1.03 0-1.89-.95-1.89-2.12s.84-2.12 1.89-2.12c1.06 0 1.9.96 1.89 2.12 0 1.17-.84 2.12-1.89 2.12zm6.97 0c-1.03 0-1.89-.95-1.89-2.12s.84-2.12 1.89-2.12c1.06 0 1.9.96 1.89 2.12 0 1.17-.83 2.12-1.89 2.12z" />
+            </svg>
+          </Show>
+        }
+      >
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true">
+          <rect x="2.5" y="6.5" width="13" height="11" rx="2.6" />
+          <path d="M16.8 10.3L20.7 7.8C21.3 7.4 22.1 7.85 22.1 8.6V15.4C22.1 16.15 21.3 16.6 20.7 16.2L16.8 13.7V10.3Z" />
+        </svg>
+      </Show>
+    </div>
   );
 }

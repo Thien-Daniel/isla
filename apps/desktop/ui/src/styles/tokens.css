@@ -42,9 +42,14 @@
   --notch-compact-r: 17px;
 
   --notch-split-pill-w: 174px;
+  --notch-triple-pill-w: 162px;
   --notch-split-bubble: 34px;
   --notch-split-bubble-r: 17px;
   --notch-split-gap: 9px;
+
+  --notch-call-w: 356px;
+  --notch-call-h: 154px;
+  --notch-call-r: 38px;
 
   --notch-hud-w: 356px;
   --notch-hud-h: 74px;

@@ -6,12 +6,19 @@ import {
   AudioWaveform,
   BatteryRing,
   BrightnessSunIcon,
+  CallCameraIcon,
+  CallHangupIcon,
+  CallInfoIcon,
+  CallMicIcon,
+  CallPhoneIcon,
+  CallSpeakerIcon,
   CameraSensorIcon,
   ClipboardLayersIcon,
   CopyCheckCircleIcon,
   Earbuds3DIcon,
   EarbudsIcon,
   LocationSensorIcon,
+  MeetingAvatarBadge,
   MicSensorIcon,
   NextIcon,
   PauseIcon,
@@ -26,6 +33,8 @@ import {
   LiveOsSnapshot,
   MediaCommandPayload,
   MediaSessionSnapshot,
+  MeetingActionPayload,
+  MeetingSnapshot,
   MiniAppId,
   NotchVisualState,
   PrivacyDotsSnapshot,
@@ -78,6 +87,8 @@ const MINI_APP_DOCK: Array<{ id: MiniAppId; label: string; bg: string; glyph: st
 type ExpandedOverlay =
   | "none"
   | "playdeck"
+  | "call_card"
+  | "call_left"
   | "connected"
   | "connected_right"
   | "privacy_alert"
@@ -99,6 +110,8 @@ export function NotchShell() {
     microphone: false,
     location: false,
   });
+  const [meeting, setMeeting] = createSignal<MeetingSnapshot | null>(null);
+  const [callElapsedSecs, setCallElapsedSecs] = createSignal(0);
 
   const [volumePct, setVolumePct] = createSignal(80);
   const [brightnessPct, setBrightnessPct] = createSignal(80);
@@ -120,6 +133,7 @@ export function NotchShell() {
 
   let clusterRef: HTMLDivElement | undefined;
   let btToastTimer: number | undefined;
+  let callToastTimer: number | undefined;
   let privacyToastTimer: number | undefined;
   let hudDismissTimer: number | undefined;
   let squishTimer: number | undefined;
@@ -130,6 +144,7 @@ export function NotchShell() {
   let boundsRafId = 0;
 
   let lastBtDeviceKey = "";
+  let lastMeetingKey = "";
   let prevPrivacy: PrivacyDotsSnapshot = { camera: false, microphone: false, location: false };
 
   const hasAnyPrivacy = createMemo(() => {
@@ -148,9 +163,14 @@ export function NotchShell() {
 
   const underlyingCompactState = createMemo<NotchVisualState>(() => {
     const m = media();
+    const mt = meeting();
     const bt = bluetooth();
+    if (m && mt && bt?.connected) return "during_playback_with_call";
+    if (m && mt) return "playing_with_call";
     if (m && bt?.connected) return "during_playback";
     if (m) return "playing";
+    if (mt && bt?.connected) return "call_with_bt";
+    if (mt) return "call";
     if (bt?.connected) return "connect";
     if (hasAnyPrivacy()) return "privacy";
     return "normal";
@@ -161,6 +181,8 @@ export function NotchShell() {
     if (collapsingStage1()) return "normal";
     const expanded = expandedTarget();
     if (expanded === "playdeck") return "playdeck";
+    if (expanded === "call_card" && meeting()) return "call_card";
+    if (expanded === "call_left" && meeting()) return "call_left";
     if (expanded === "connected" && bluetooth()?.connected) return "connected";
     if (expanded === "connected_right" && bluetooth()?.connected) return "connected_right";
     if (expanded === "privacy_alert" && hasAnyPrivacy()) return "privacy_alert";
@@ -194,7 +216,12 @@ export function NotchShell() {
 
     clearMotionTimers();
 
-    if (current === "connected_right" && media() && bluetooth()?.connected) {
+    if (current === "connected_right" && (media() || meeting()) && bluetooth()?.connected) {
+      setExpandedTarget("none");
+      return;
+    }
+
+    if (current === "call_left" && media() && meeting()) {
       setExpandedTarget("none");
       return;
     }
@@ -261,13 +288,24 @@ export function NotchShell() {
   }
 
   function openBluetoothBanner() {
-    openExpanded(media() ? "connected_right" : "connected");
+    openExpanded(media() || meeting() ? "connected_right" : "connected");
+  }
+
+  function openCallBanner() {
+    openExpanded(media() ? "call_left" : "call_card");
   }
 
   createEffect(() => {
     const state = visualState();
     window.clearTimeout(gooOffTimer);
-    if (state === "during_playback" || state === "connected_right") {
+    if (
+      state === "during_playback" ||
+      state === "during_playback_with_call" ||
+      state === "playing_with_call" ||
+      state === "call_with_bt" ||
+      state === "connected_right" ||
+      state === "call_left"
+    ) {
       setUseGoo(true);
     } else if (useGoo()) {
       gooOffTimer = window.setTimeout(() => setUseGoo(false), 520);
@@ -317,6 +355,10 @@ export function NotchShell() {
       if (m && m.is_playing && m.duration_secs > 0) {
         setLocalPosition((prev) => Math.min(m.duration_secs, prev + 1));
       }
+      const mt = meeting();
+      if (mt && mt.started_at_unix > 0) {
+        setCallElapsedSecs(Math.max(0, Math.floor(Date.now() / 1000) - mt.started_at_unix));
+      }
     }, 1000);
     onCleanup(() => window.clearInterval(tick));
 
@@ -324,6 +366,33 @@ export function NotchShell() {
 
     const applySnapshot = (snap: LiveOsSnapshot) => {
       setMedia(snap.media);
+
+      const mt = snap.meeting ?? null;
+      const nowMeetingKey = mt ? `${mt.platform_id}:${mt.hwnd}` : "";
+      setMeeting(mt);
+      if (mt && mt.started_at_unix > 0) {
+        setCallElapsedSecs(Math.max(0, Math.floor(Date.now() / 1000) - mt.started_at_unix));
+      } else {
+        setCallElapsedSecs(0);
+      }
+
+      if (nowMeetingKey && nowMeetingKey !== lastMeetingKey) {
+        const mode: ExpandedOverlay = snap.media ? "call_left" : "call_card";
+        openExpanded(mode);
+        window.clearTimeout(callToastTimer);
+        callToastTimer = window.setTimeout(() => {
+          const cur = expandedTarget();
+          if (cur === "call_card" || cur === "call_left") {
+            collapseExpanded();
+          }
+        }, 3800);
+      } else if (
+        !nowMeetingKey &&
+        (expandedTarget() === "call_card" || expandedTarget() === "call_left")
+      ) {
+        setExpandedTarget("none");
+      }
+      lastMeetingKey = nowMeetingKey;
 
       const nextPriv = snap.privacy ?? { camera: false, microphone: false, location: false };
       const newlyActivatedSensor =
@@ -333,7 +402,13 @@ export function NotchShell() {
       prevPrivacy = nextPriv;
       setPrivacy(nextPriv);
 
-      if (newlyActivatedSensor && expandedTarget() !== "playdeck") {
+      if (
+        newlyActivatedSensor &&
+        !mt &&
+        expandedTarget() !== "playdeck" &&
+        expandedTarget() !== "call_card" &&
+        expandedTarget() !== "call_left"
+      ) {
         triggerSquishBloom("privacy_alert", 2600);
         window.clearTimeout(privacyToastTimer);
       } else if (
@@ -350,7 +425,7 @@ export function NotchShell() {
       setBluetooth(bt);
 
       if (nowKey && nowKey !== lastBtDeviceKey) {
-        const mode: ExpandedOverlay = snap.media ? "connected_right" : "connected";
+        const mode: ExpandedOverlay = snap.media || mt ? "connected_right" : "connected";
         openExpanded(mode);
         window.clearTimeout(btToastTimer);
         btToastTimer = window.setTimeout(() => {
@@ -410,6 +485,7 @@ export function NotchShell() {
 
     onCleanup(() => {
       window.clearTimeout(btToastTimer);
+      window.clearTimeout(callToastTimer);
       window.clearTimeout(privacyToastTimer);
       window.clearTimeout(hudDismissTimer);
       clearMotionTimers();
@@ -418,6 +494,18 @@ export function NotchShell() {
       cleanups.forEach((fn) => fn());
     });
   });
+
+  async function sendMeetingAction(action: MeetingActionPayload) {
+    if (action.action === "toggle_mic") {
+      setMeeting((cur) => (cur ? { ...cur, mic_muted: !cur.mic_muted } : cur));
+    }
+    if (IS_TAURI) {
+      await invoke("meeting_action", { action }).catch(() => {});
+    }
+    if (action.action === "focus_window" || action.action === "end_call") {
+      collapseExpanded();
+    }
+  }
 
   async function sendMedia(cmd: MediaCommandPayload) {
     if (!media()) return;
@@ -438,8 +526,16 @@ export function NotchShell() {
 
   function handlePillClick() {
     const state = visualState();
-    if (state === "normal" || state === "playing" || state === "during_playback") {
+    if (
+      state === "normal" ||
+      state === "playing" ||
+      state === "playing_with_call" ||
+      state === "during_playback" ||
+      state === "during_playback_with_call"
+    ) {
       openExpanded("playdeck");
+    } else if (state === "call" || state === "call_with_bt") {
+      openExpanded("call_card");
     } else if (state === "privacy") {
       triggerSquishBloom("privacy_alert", 2800);
     } else if (state === "connect") {
@@ -447,10 +543,21 @@ export function NotchShell() {
     } else if (
       state === "privacy_alert" ||
       state === "connected" ||
+      state === "call_card" ||
       state === "hud_copy" ||
       state === "launcher"
     ) {
       collapseExpanded();
+    }
+  }
+
+  function handleLeftBubbleClick(e: MouseEvent) {
+    e.stopPropagation();
+    const state = visualState();
+    if (state === "call_left") {
+      collapseExpanded();
+    } else if (meeting()) {
+      openCallBanner();
     }
   }
 
@@ -556,6 +663,90 @@ export function NotchShell() {
     return Math.max(0, Math.min(100, (localPosition() / m.duration_secs) * 100));
   });
 
+  function renderCallCard(mt: MeetingSnapshot) {
+    const btConnected = () => Boolean(bluetooth()?.connected);
+    return (
+      <div class="isla-call-card" onClick={(e) => e.stopPropagation()}>
+        <div class="isla-call-top">
+          <div class="isla-call-head-left">
+            <MeetingAvatarBadge platformId={mt.platform_id} title={mt.title} />
+            <div class="isla-call-meta">
+              <span class="isla-call-title">{mt.title}</span>
+              <span class="isla-call-sub">{mt.platform_label}</span>
+            </div>
+          </div>
+          <button
+            class="isla-call-info-btn"
+            aria-label="Open Meeting Window"
+            title="Chuyển tới cửa sổ cuộc họp"
+            onClick={() => void sendMeetingAction({ action: "focus_window", hwnd: mt.hwnd })}
+          >
+            <CallInfoIcon />
+          </button>
+        </div>
+
+        <div class="isla-call-actions">
+          {/* 1. Audio Output: White + Black Earbuds when BT connected; Dark + White Speaker otherwise */}
+          <button
+            class={`isla-call-btn ${btConnected() ? "is-active" : ""}`}
+            aria-label="Audio Output"
+            title={bluetooth()?.device_name ?? "Chuyển đầu ra âm thanh (Win + Ctrl + V)"}
+            onClick={() => void sendMeetingAction({ action: "open_audio_output" })}
+          >
+            <Show
+              when={btConnected()}
+              fallback={<CallSpeakerIcon />}
+            >
+              <EarbudsIcon size={24} color="#000000" />
+            </Show>
+          </button>
+
+          {/* 2. Microphone Toggle: White + Black Mic when live; Dark + Slash when muted */}
+          <button
+            class={`isla-call-btn ${!mt.mic_muted ? "is-active" : ""}`}
+            aria-label={mt.mic_muted ? "Unmute Microphone" : "Mute Microphone"}
+            title={mt.mic_muted ? "Bật mic" : "Tắt mic"}
+            onClick={() => void sendMeetingAction({ action: "toggle_mic" })}
+          >
+            <CallMicIcon muted={mt.mic_muted} />
+          </button>
+
+          {/* 3. Camera Toggle: White when active; Dark when off */}
+          <button
+            class={`isla-call-btn ${mt.camera_active ? "is-active" : ""}`}
+            aria-label={mt.camera_active ? "Turn Camera Off" : "Turn Camera On"}
+            title="Bật / Tắt Camera"
+            onClick={() =>
+              void sendMeetingAction({
+                action: "toggle_camera",
+                hwnd: mt.hwnd,
+                platform_id: mt.platform_id,
+              })
+            }
+          >
+            <CallCameraIcon />
+          </button>
+
+          {/* 4. End Call / Hang Up: Wide iOS Red Pill */}
+          <button
+            class="isla-call-btn is-hangup"
+            aria-label="End Call"
+            title="Kết thúc / Chuyển tới cuộc họp"
+            onClick={() =>
+              void sendMeetingAction({
+                action: "end_call",
+                hwnd: mt.hwnd,
+                platform_id: mt.platform_id,
+              })
+            }
+          >
+            <CallHangupIcon />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <main
       class="isla-stage"
@@ -604,11 +795,28 @@ export function NotchShell() {
         onContextMenu={handleContextMenu}
       >
         <div class="isla-jelly-backdrop" aria-hidden="true">
+          <div class="isla-left-bubble-shape" />
           <div class="isla-pill-shape" />
           <div class="isla-bubble-shape" />
         </div>
 
         <div class="isla-foreground">
+          {/* Left Bubble: Active Meeting Circle when Media is playing OR blooms into `call_left` */}
+          <div
+            role="button"
+            tabIndex={0}
+            class="isla-left-bubble-content"
+            aria-label={meeting()?.title ?? "Active Call"}
+            onClick={handleLeftBubbleClick}
+          >
+            <Show
+              when={visualState() === "call_left" && meeting()}
+              fallback={<CallPhoneIcon size={17} color="#30D158" />}
+            >
+              {(mt) => renderCallCard(mt())}
+            </Show>
+          </div>
+
           <div
             class="isla-pill-content"
             role="button"
@@ -731,8 +939,33 @@ export function NotchShell() {
               </div>
             </Show>
 
-            {/* Compact Media: Playing */}
-            <Show when={visualState() === "playing" && media()}>
+            {/* Compact Meeting on Main Island (when NO media is playing) */}
+            <Show when={(visualState() === "call" || visualState() === "call_with_bt") && meeting()}>
+              {() => (
+                <div class="isla-compact-row">
+                  <div class="isla-call-compact-left">
+                    <CallPhoneIcon size={15} color="#30D158" />
+                    <span class="isla-call-timer">{formatElapsed(callElapsedSecs())}</span>
+                  </div>
+                  <div class="isla-compact-right">
+                    <PrivacyDots privacy={privacy()} />
+                    <Show when={visualState() === "call"}>
+                      <AudioWaveform playing={!meeting()?.mic_muted} compact tone="call" />
+                    </Show>
+                  </div>
+                </div>
+              )}
+            </Show>
+
+            {/* Center-Origin 1:1 Call Card (when NO media is playing) */}
+            <Show when={visualState() === "call_card" && meeting()}>
+              {(mt) => renderCallCard(mt())}
+            </Show>
+
+            {/* Compact Media: Playing & Playing-with-Left-Call-Bubble */}
+            <Show
+              when={(visualState() === "playing" || visualState() === "playing_with_call") && media()}
+            >
               {(m) => (
                 <div class="isla-compact-row">
                   <img
@@ -748,8 +981,14 @@ export function NotchShell() {
               )}
             </Show>
 
-            {/* Compact Dual Mode Left Pill: During Playback */}
-            <Show when={visualState() === "during_playback" && media()}>
+            {/* Compact Dual/Triple Mode Center Pill: During Playback (+ optional Left Call Bubble) */}
+            <Show
+              when={
+                (visualState() === "during_playback" ||
+                  visualState() === "during_playback_with_call") &&
+                media()
+              }
+            >
               {(m) => (
                 <div class="isla-compact-row">
                   <img

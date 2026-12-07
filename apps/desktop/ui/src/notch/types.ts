@@ -21,11 +21,30 @@ export interface PrivacyDotsSnapshot {
   location: boolean;
 }
 
+export interface MeetingSnapshot {
+  title: string;
+  platform_id: string;
+  platform_label: string;
+  is_browser: boolean;
+  mic_muted: boolean;
+  camera_active: boolean;
+  hwnd: number;
+  started_at_unix: number;
+}
+
 export interface LiveOsSnapshot {
   media: MediaSessionSnapshot | null;
   bluetooth: BluetoothAudioSnapshot | null;
   privacy: PrivacyDotsSnapshot;
+  meeting: MeetingSnapshot | null;
 }
+
+export type MeetingActionPayload =
+  | { action: "toggle_mic" }
+  | { action: "open_audio_output" }
+  | { action: "focus_window"; hwnd: number }
+  | { action: "toggle_camera"; hwnd: number; platform_id: string }
+  | { action: "end_call"; hwnd: number; platform_id: string };
 
 export type SystemHudEventPayload =
   | { kind: "volume"; level: number; muted: boolean }
@@ -38,12 +57,18 @@ export type NotchVisualState =
   | "normal"
   | "privacy"
   | "privacy_alert"
+  | "call"
+  | "call_with_bt"
+  | "call_card"
+  | "call_left"
   | "playing"
+  | "playing_with_call"
   | "playdeck"
   | "connect"
   | "connected"
   | "connected_right"
   | "during_playback"
+  | "during_playback_with_call"
   | "hud_volume"
   | "hud_brightness"
   | "hud_silent"

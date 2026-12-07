@@ -18,6 +18,8 @@ mod windows_hud;
 #[cfg(windows)]
 mod windows_media;
 #[cfg(windows)]
+mod windows_meeting;
+#[cfg(windows)]
 mod windows_overlay;
 #[cfg(windows)]
 mod windows_privacy;
@@ -104,11 +106,34 @@ pub struct SystemAudioBrightnessSnapshot {
     pub brightness_percent: Option<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeetingSnapshot {
+    pub title: String,
+    pub platform_id: String,
+    pub platform_label: String,
+    pub is_browser: bool,
+    pub mic_muted: bool,
+    pub camera_active: bool,
+    pub hwnd: isize,
+    pub started_at_unix: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum MeetingAction {
+    ToggleMic,
+    OpenAudioOutput,
+    FocusWindow { hwnd: isize },
+    ToggleCamera { hwnd: isize, platform_id: String },
+    EndCall { hwnd: isize, platform_id: String },
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LiveOsSnapshot {
     pub media: Option<MediaSessionSnapshot>,
     pub bluetooth: Option<BluetoothAudioSnapshot>,
     pub privacy: PrivacyDotsSnapshot,
+    pub meeting: Option<MeetingSnapshot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -167,10 +192,37 @@ impl Default for GlobalExitShortcut {
 }
 
 pub fn poll_live_os_state() -> LiveOsSnapshot {
+    let privacy = poll_privacy_dots();
+    let meeting = poll_active_meeting(privacy);
     LiveOsSnapshot {
         media: poll_current_media(),
         bluetooth: poll_connected_bluetooth_audio(),
-        privacy: poll_privacy_dots(),
+        privacy,
+        meeting,
+    }
+}
+
+pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapshot> {
+    #[cfg(windows)]
+    {
+        windows_meeting::poll_active_meeting(privacy)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = privacy;
+        None
+    }
+}
+
+pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_meeting::perform_meeting_action(action)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = action;
+        Err(OsBridgeError::UnsupportedPlatform("meeting action"))
     }
 }
 
