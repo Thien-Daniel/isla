@@ -532,3 +532,115 @@ export function MeetingAvatarBadge(props: { platformId: string; title: string })
     </div>
   );
 }
+
+/* ============================================================================
+   1:1 Timer, Airplane Mode & Wi-Fi / Network Icons
+   ============================================================================ */
+
+/** 1:1 Apple Orange Timer icon (open top-left arc + angled hand pointing to 11 o'clock). */
+export function TimerDialIcon(props: { size?: number }) {
+  const size = () => props.size ?? 20;
+  return (
+    <svg width={size()} height={size()} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M12 3.2A8.8 8.8 0 1 1 5.75 5.8"
+        stroke="#FF9F0A"
+        stroke-width="2.1"
+        stroke-linecap="round"
+      />
+      <path
+        d="M12 12L7.7 7.7"
+        stroke="#FF9F0A"
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+      <circle cx="12" cy="12" r="1.4" fill="#FF9F0A" />
+    </svg>
+  );
+}
+
+/** 1:1 Orange Pause bars inside Timer Running button. */
+export function TimerPauseIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="5.5" y="4.2" width="4.6" height="15.6" rx="1.8" fill="#FF9F0A" />
+      <rect x="13.9" y="4.2" width="4.6" height="15.6" rx="1.8" fill="#FF9F0A" />
+    </svg>
+  );
+}
+
+/** 1:1 Orange Play triangle when Timer is paused. */
+export function TimerPlayIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M7.5 4.8C6.6 4.28 5.5 4.92 5.5 5.95V18.05C5.5 19.08 6.6 19.72 7.5 19.2L18.4 13.15C19.3 12.64 19.3 11.36 18.4 10.85L7.5 4.8Z"
+        fill="#FF9F0A"
+      />
+    </svg>
+  );
+}
+
+/** 1:1 White Close (×) icon inside Timer Running cancel button. */
+export function TimerCancelIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5"
+        stroke="#FFFFFF"
+        stroke-width="2.3"
+        stroke-linecap="round"
+      />
+    </svg>
+  );
+}
+
+/** 1:1 Orange Airplane icon for Airplane Mode HUD. */
+export function AirplaneIcon() {
+  return (
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path
+        d="M27.6 16C27.6 17.15 26.6 17.9 25.4 17.9H18.8L13.6 26.8C13.3 27.3 12.8 27.6 12.2 27.6H10.5C9.9 27.6 9.5 27.0 9.7 26.4L12.7 17.9H7.8L5.7 20.9C5.5 21.2 5.1 21.4 4.7 21.4H3.6C3.1 21.4 2.8 20.9 2.9 20.4L4.2 16L2.9 11.6C2.8 11.1 3.1 10.6 3.6 10.6H4.7C5.1 10.6 5.5 10.8 5.7 11.1L7.8 14.1H12.7L9.7 5.6C9.5 5.0 9.9 4.4 10.5 4.4H12.2C12.8 4.4 13.3 4.7 13.6 5.2L18.8 14.1H25.4C26.6 14.1 27.6 14.85 27.6 16Z"
+        fill="#FF9F0A"
+      />
+    </svg>
+  );
+}
+
+/** 1:1 Green Signal / Wi-Fi Broadcast Antenna icon matching spec. */
+export function NetworkSignalIcon(props: { connected: boolean }) {
+  const color = () => (props.connected ? "#30D158" : "#30D158");
+  return (
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      {/* Center antenna mast */}
+      <circle cx="16" cy="14" r="2.2" fill={color()} />
+      <path d="M16 16V26.2" stroke={color()} stroke-width="2.4" stroke-linecap="round" />
+      {/* Inner waves */}
+      <path
+        d="M11.6 10.2C9.5 12.3 9.5 15.7 11.6 17.8"
+        stroke={color()}
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+      <path
+        d="M20.4 10.2C22.5 12.3 22.5 15.7 20.4 17.8"
+        stroke={color()}
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+      {/* Outer waves */}
+      <path
+        d="M8.1 6.9C4.2 10.8 4.2 17.2 8.1 21.1"
+        stroke={color()}
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+      <path
+        d="M23.9 6.9C27.8 10.8 27.8 17.2 23.9 21.1"
+        stroke={color()}
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+    </svg>
+  );
+}

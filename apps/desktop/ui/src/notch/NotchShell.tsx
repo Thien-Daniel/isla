@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   AirPlayIcon,
+  AirplaneIcon,
   AudioWaveform,
   BatteryRing,
   BrightnessSunIcon,
@@ -20,12 +21,17 @@ import {
   LocationSensorIcon,
   MeetingAvatarBadge,
   MicSensorIcon,
+  NetworkSignalIcon,
   NextIcon,
   PauseIcon,
   PlayIcon,
   PrevIcon,
   PrivacyDots,
   SilentBellIcon,
+  TimerCancelIcon,
+  TimerDialIcon,
+  TimerPauseIcon,
+  TimerPlayIcon,
   VolumeSpeakerIcon,
 } from "./icons";
 import {
@@ -36,6 +42,7 @@ import {
   MeetingActionPayload,
   MeetingSnapshot,
   MiniAppId,
+  NetworkStatusSnapshot,
   NotchVisualState,
   PrivacyDotsSnapshot,
   SystemHudEventPayload,
@@ -84,11 +91,41 @@ const MINI_APP_DOCK: Array<{ id: MiniAppId; label: string; bg: string; glyph: st
   { id: "settings", label: "Settings", bg: "linear-gradient(180deg, #71717A, #3F3F46)", glyph: "⚙" },
 ];
 
+const DIAL_TICKS = Array.from({ length: 60 }, (_, i) => i + 1);
+const DIAL_STEP_PX = 12;
+
+function playTimerChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [880, 1174.66, 1318.51];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + idx * 0.14;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.36);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.38);
+    });
+  } catch {
+    // ignore audio autoplay restrictions
+  }
+}
+
 type ExpandedOverlay =
   | "none"
   | "playdeck"
   | "call_card"
   | "call_left"
+  | "timer_setup"
+  | "timer_running"
   | "connected"
   | "connected_right"
   | "privacy_alert"
@@ -96,6 +133,8 @@ type ExpandedOverlay =
   | "hud_brightness"
   | "hud_silent"
   | "hud_copy"
+  | "hud_airplane"
+  | "hud_wifi"
   | "launcher";
 
 export function NotchShell() {
@@ -112,6 +151,20 @@ export function NotchShell() {
   });
   const [meeting, setMeeting] = createSignal<MeetingSnapshot | null>(null);
   const [callElapsedSecs, setCallElapsedSecs] = createSignal(0);
+  const [network, setNetwork] = createSignal<NetworkStatusSnapshot>({
+    airplane_mode: false,
+    connected: true,
+    has_internet: true,
+    network_name: null,
+  });
+
+  // 1:1 Apple Timer Dial & Countdown state
+  const [dialMinutes, setDialMinutes] = createSignal(15);
+  const [dialDragging, setDialDragging] = createSignal(false);
+  const [dialBlurPx, setDialBlurPx] = createSignal(0);
+  const [timerActive, setTimerActive] = createSignal(false);
+  const [timerRunning, setTimerRunning] = createSignal(false);
+  const [timerRemainingSecs, setTimerRemainingSecs] = createSignal(15 * 60);
 
   const [volumePct, setVolumePct] = createSignal(80);
   const [brightnessPct, setBrightnessPct] = createSignal(80);
@@ -136,6 +189,7 @@ export function NotchShell() {
   let callToastTimer: number | undefined;
   let privacyToastTimer: number | undefined;
   let hudDismissTimer: number | undefined;
+  let dialBlurTimer: number | undefined;
   let squishTimer: number | undefined;
   let bloomTimer: number | undefined;
   let collapseTimer1: number | undefined;
@@ -143,9 +197,23 @@ export function NotchShell() {
   let gooOffTimer: number | undefined;
   let boundsRafId = 0;
 
+  let dialDragStartX = 0;
+  let dialDragStartMins = 15;
+  let dialDragLastX = 0;
+  let dialDragLastTime = 0;
+
   let lastBtDeviceKey = "";
   let lastMeetingKey = "";
   let prevPrivacy: PrivacyDotsSnapshot = { camera: false, microphone: false, location: false };
+  let prevNetwork: NetworkStatusSnapshot | null = null;
+
+  const rightBubbleKind = createMemo<"timer" | "bluetooth" | null>(() => {
+    const hasPrimary = Boolean(media() || meeting());
+    if (!hasPrimary) return null;
+    if (timerActive()) return "timer";
+    if (bluetooth()?.connected) return "bluetooth";
+    return null;
+  });
 
   const hasAnyPrivacy = createMemo(() => {
     const p = privacy();
@@ -165,12 +233,14 @@ export function NotchShell() {
     const m = media();
     const mt = meeting();
     const bt = bluetooth();
-    if (m && mt && bt?.connected) return "during_playback_with_call";
+    const hasRight = Boolean(rightBubbleKind());
+    if (m && mt && hasRight) return "during_playback_with_call";
     if (m && mt) return "playing_with_call";
-    if (m && bt?.connected) return "during_playback";
+    if (m && hasRight) return "during_playback";
     if (m) return "playing";
-    if (mt && bt?.connected) return "call_with_bt";
+    if (mt && hasRight) return "call_with_bt";
     if (mt) return "call";
+    if (timerActive()) return "timer_compact";
     if (bt?.connected) return "connect";
     if (hasAnyPrivacy()) return "privacy";
     return "normal";
@@ -183,6 +253,8 @@ export function NotchShell() {
     if (expanded === "playdeck") return "playdeck";
     if (expanded === "call_card" && meeting()) return "call_card";
     if (expanded === "call_left" && meeting()) return "call_left";
+    if (expanded === "timer_setup") return "timer_setup";
+    if (expanded === "timer_running" && timerActive()) return "timer_running";
     if (expanded === "connected" && bluetooth()?.connected) return "connected";
     if (expanded === "connected_right" && bluetooth()?.connected) return "connected_right";
     if (expanded === "privacy_alert" && hasAnyPrivacy()) return "privacy_alert";
@@ -190,6 +262,8 @@ export function NotchShell() {
     if (expanded === "hud_brightness") return "hud_brightness";
     if (expanded === "hud_silent") return "hud_silent";
     if (expanded === "hud_copy") return "hud_copy";
+    if (expanded === "hud_airplane") return "hud_airplane";
+    if (expanded === "hud_wifi") return "hud_wifi";
     if (expanded === "launcher") return "launcher";
     return underlyingCompactState();
   });
@@ -359,6 +433,17 @@ export function NotchShell() {
       if (mt && mt.started_at_unix > 0) {
         setCallElapsedSecs(Math.max(0, Math.floor(Date.now() / 1000) - mt.started_at_unix));
       }
+      if (timerActive() && timerRunning()) {
+        setTimerRemainingSecs((prev) => {
+          if (prev <= 1) {
+            setTimerRunning(false);
+            playTimerChime();
+            openExpanded("timer_running");
+            return 0;
+          }
+          return prev - 1;
+        });
+      }
     }, 1000);
     onCleanup(() => window.clearInterval(tick));
 
@@ -441,6 +526,26 @@ export function NotchShell() {
         setExpandedTarget("none");
       }
       lastBtDeviceKey = nowKey;
+
+      // Live Windows Airplane Mode & Wi-Fi / Network Status transitions
+      if (snap.network) {
+        const nextNet = snap.network;
+        setNetwork(nextNet);
+        if (prevNetwork) {
+          if (nextNet.airplane_mode && !prevNetwork.airplane_mode) {
+            triggerSquishBloom("hud_airplane", 6500);
+          } else if (!nextNet.airplane_mode && prevNetwork.airplane_mode) {
+            if (expandedTarget() === "hud_airplane") collapseExpanded();
+          } else if (!nextNet.airplane_mode) {
+            if (!nextNet.connected && prevNetwork.connected) {
+              triggerSquishBloom("hud_wifi", 6500);
+            } else if (nextNet.connected && !prevNetwork.connected) {
+              triggerSquishBloom("hud_wifi", 3800);
+            }
+          }
+        }
+        prevNetwork = nextNet;
+      }
     };
 
     const applyHudEvent = (ev: SystemHudEventPayload) => {
@@ -488,12 +593,107 @@ export function NotchShell() {
       window.clearTimeout(callToastTimer);
       window.clearTimeout(privacyToastTimer);
       window.clearTimeout(hudDismissTimer);
+      window.clearTimeout(dialBlurTimer);
       clearMotionTimers();
       window.clearTimeout(gooOffTimer);
       window.cancelAnimationFrame(boundsRafId);
       cleanups.forEach((fn) => fn());
     });
   });
+
+  function scheduleDialBlurClear(delayMs = 110) {
+    window.clearTimeout(dialBlurTimer);
+    dialBlurTimer = window.setTimeout(() => setDialBlurPx(0), delayMs);
+  }
+
+  function handleDialPointerDown(e: PointerEvent) {
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    dialDragStartX = e.clientX;
+    dialDragStartMins = dialMinutes();
+    dialDragLastX = e.clientX;
+    dialDragLastTime = performance.now();
+    setDialDragging(true);
+  }
+
+  function handleDialPointerMove(e: PointerEvent) {
+    if (!dialDragging()) return;
+    e.stopPropagation();
+    const now = performance.now();
+    const dt = Math.max(8, now - dialDragLastTime);
+    const dx = e.clientX - dialDragLastX;
+    const velocity = Math.abs(dx) / dt; // px per ms
+    dialDragLastX = e.clientX;
+    dialDragLastTime = now;
+
+    const totalDx = e.clientX - dialDragStartX;
+    const nextMins = Math.max(1, Math.min(60, dialDragStartMins - totalDx / DIAL_STEP_PX));
+    setDialMinutes(nextMins);
+
+    // Subtle Apple-style motion blur proportional to swipe velocity
+    const blur = Math.min(1.9, Math.max(0.35, velocity * 1.15));
+    setDialBlurPx(blur);
+    scheduleDialBlurClear(95);
+  }
+
+  function handleDialPointerUp(e: PointerEvent) {
+    if (!dialDragging()) return;
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    if (el.hasPointerCapture(e.pointerId)) {
+      el.releasePointerCapture(e.pointerId);
+    }
+    setDialDragging(false);
+    setDialMinutes(Math.max(1, Math.min(60, Math.round(dialMinutes()))));
+    setDialBlurPx(0);
+  }
+
+  function handleDialWheel(e: WheelEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    const step = delta > 0 ? 1 : -1;
+    setDialMinutes((prev) => Math.max(1, Math.min(60, Math.round(prev) + step)));
+    setDialBlurPx(0.9);
+    scheduleDialBlurClear(140);
+  }
+
+  function startConfiguredTimer(e: MouseEvent) {
+    e.stopPropagation();
+    const mins = Math.max(1, Math.min(60, Math.round(dialMinutes())));
+    setDialMinutes(mins);
+    setTimerRemainingSecs(mins * 60);
+    setTimerActive(true);
+    setTimerRunning(true);
+    openExpanded("timer_running");
+  }
+
+  function toggleTimerPause(e: MouseEvent) {
+    e.stopPropagation();
+    if (timerRemainingSecs() <= 0) {
+      const mins = Math.max(1, Math.min(60, Math.round(dialMinutes())));
+      setTimerRemainingSecs(mins * 60);
+      setTimerRunning(true);
+      return;
+    }
+    setTimerRunning((r) => !r);
+  }
+
+  function cancelTimer(e: MouseEvent) {
+    e.stopPropagation();
+    setTimerActive(false);
+    setTimerRunning(false);
+    collapseExpanded();
+  }
+
+  function openSystemSettings(target: "airplane" | "wifi", e: MouseEvent) {
+    e.stopPropagation();
+    if (IS_TAURI) {
+      void invoke("open_system_settings", { target }).catch(() => {});
+    }
+    collapseExpanded();
+  }
 
   async function sendMeetingAction(action: MeetingActionPayload) {
     if (action.action === "toggle_mic") {
@@ -536,6 +736,8 @@ export function NotchShell() {
       openExpanded("playdeck");
     } else if (state === "call" || state === "call_with_bt") {
       openExpanded("call_card");
+    } else if (state === "timer_compact") {
+      openExpanded("timer_running");
     } else if (state === "privacy") {
       triggerSquishBloom("privacy_alert", 2800);
     } else if (state === "connect") {
@@ -544,6 +746,10 @@ export function NotchShell() {
       state === "privacy_alert" ||
       state === "connected" ||
       state === "call_card" ||
+      state === "timer_setup" ||
+      state === "timer_running" ||
+      state === "hud_airplane" ||
+      state === "hud_wifi" ||
       state === "hud_copy" ||
       state === "launcher"
     ) {
@@ -576,6 +782,8 @@ export function NotchShell() {
     const state = visualState();
     if (state === "connected_right") {
       collapseExpanded();
+    } else if (rightBubbleKind() === "timer") {
+      openExpanded("timer_running");
     } else if (bluetooth()?.connected) {
       openBluetoothBanner();
     }
@@ -922,6 +1130,22 @@ export function NotchShell() {
             {/* macOS Mini-App Quick Launcher (Right-Click on Notch) */}
             <Show when={visualState() === "launcher"}>
               <div class="isla-launcher-card" onClick={(e) => e.stopPropagation()}>
+                <button
+                  class="isla-app-tile"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openExpanded(timerActive() ? "timer_running" : "timer_setup");
+                  }}
+                  title="Timer"
+                >
+                  <span
+                    class="isla-app-icon-box"
+                    style={{ background: "linear-gradient(180deg, #FF9F0A, #D97706)" }}
+                  >
+                    ⏱
+                  </span>
+                  <span class="isla-app-tile-label">Timer</span>
+                </button>
                 <For each={MINI_APP_DOCK}>
                   {(item) => (
                     <button
@@ -936,6 +1160,164 @@ export function NotchShell() {
                     </button>
                   )}
                 </For>
+              </div>
+            </Show>
+
+            {/* 1:1 Airplane Mode Card (Windows Airplane Mode ON) */}
+            <Show when={visualState() === "hud_airplane"}>
+              <div class="isla-net-card" onClick={(e) => e.stopPropagation()}>
+                <div class="isla-net-top">
+                  <AirplaneIcon />
+                  <div class="isla-net-meta">
+                    <span class="isla-net-title">
+                      Turn Off Airplane Mode or Use Wi-Fi to Access Data
+                    </span>
+                  </div>
+                </div>
+                <div class="isla-net-actions">
+                  <button
+                    class="isla-net-btn"
+                    onClick={(e) => openSystemSettings("airplane", e)}
+                  >
+                    Open Settings
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            {/* 1:1 Wi-Fi / Network Status Card (Adapted for Windows PC/Laptop) */}
+            <Show when={visualState() === "hud_wifi"}>
+              <div class="isla-net-card" onClick={(e) => e.stopPropagation()}>
+                <div class="isla-net-top">
+                  <NetworkSignalIcon connected={network().connected} />
+                  <div class="isla-net-meta">
+                    <span class="isla-net-title">
+                      {network().connected ? "Wi-Fi Connected" : "Wi-Fi is Turned Off"}
+                    </span>
+                    <span class="isla-net-sub">
+                      {network().connected
+                        ? `Connected to ${network().network_name ?? "Network"} · Internet access.`
+                        : "Turn on Wi-Fi or connect Ethernet to access data."}
+                    </span>
+                  </div>
+                </div>
+                <div class="isla-net-actions">
+                  <button
+                    class="isla-net-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      collapseExpanded();
+                    }}
+                  >
+                    OK
+                  </button>
+                  <button
+                    class="isla-net-btn is-blue"
+                    onClick={(e) => openSystemSettings("wifi", e)}
+                  >
+                    Settings
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            {/* Compact Timer on Main Island (when NO media/call is active) */}
+            <Show when={visualState() === "timer_compact" && timerActive()}>
+              <div class="isla-compact-row">
+                <TimerDialIcon size={20} />
+                <div class="isla-compact-right">
+                  <PrivacyDots privacy={privacy()} />
+                  <span class="isla-timer-compact-time">
+                    {formatElapsed(timerRemainingSecs())}
+                  </span>
+                </div>
+              </div>
+            </Show>
+
+            {/* 1:1 Set Timer Dial Picker (Apple Swipe Motion Blur) */}
+            <Show when={visualState() === "timer_setup"}>
+              <div class="isla-timer-setup" onClick={(e) => e.stopPropagation()}>
+                <div
+                  class="isla-dial-viewport"
+                  onPointerDown={handleDialPointerDown}
+                  onPointerMove={handleDialPointerMove}
+                  onPointerUp={handleDialPointerUp}
+                  onPointerCancel={handleDialPointerUp}
+                  onWheel={handleDialWheel}
+                  title="Kéo trái / phải hoặc lăn chuột để chỉnh phút"
+                >
+                  <div
+                    class={`isla-dial-track ${!dialDragging() ? "is-snapping" : ""}`}
+                    style={{
+                      transform: `translateX(${-((dialMinutes() - 1) * DIAL_STEP_PX + DIAL_STEP_PX / 2)}px)`,
+                      filter: dialBlurPx() > 0.05 ? `blur(${dialBlurPx().toFixed(2)}px)` : "none",
+                    }}
+                  >
+                    <For each={DIAL_TICKS}>
+                      {(minute) => {
+                        const isMajor = minute % 5 === 0;
+                        const selected = () => Math.round(dialMinutes());
+                        return (
+                          <div class="isla-dial-tick-col">
+                            <Show when={isMajor}>
+                              <span class="isla-dial-num">{minute}</span>
+                            </Show>
+                            <span
+                              class={`isla-dial-bar ${isMajor ? "is-major" : ""} ${
+                                minute <= selected() ? "is-filled" : ""
+                              } ${minute === selected() ? "is-current" : ""}`}
+                            />
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </div>
+                  <div class="isla-dial-pointer" />
+                </div>
+
+                <div class="isla-timer-setup-bottom">
+                  <button class="isla-timer-start-btn" onClick={startConfiguredTimer}>
+                    Start
+                  </button>
+                  <span
+                    class="isla-timer-big-readout"
+                    style={{
+                      filter:
+                        dialBlurPx() > 0.1
+                          ? `blur(${(dialBlurPx() * 0.45).toFixed(2)}px)`
+                          : "none",
+                    }}
+                  >
+                    {Math.round(dialMinutes())}:00
+                  </span>
+                </div>
+              </div>
+            </Show>
+
+            {/* 1:1 Active Running Timer Card (Pause, Cancel, Huge Orange Countdown) */}
+            <Show when={visualState() === "timer_running" && timerActive()}>
+              <div class="isla-timer-running" onClick={(e) => e.stopPropagation()}>
+                <div class="isla-timer-run-actions">
+                  <button
+                    class="isla-timer-circle-btn is-pause"
+                    aria-label={timerRunning() ? "Pause Timer" : "Resume Timer"}
+                    title={timerRunning() ? "Tạm dừng" : "Tiếp tục"}
+                    onClick={toggleTimerPause}
+                  >
+                    <Show when={timerRunning()} fallback={<TimerPlayIcon />}>
+                      <TimerPauseIcon />
+                    </Show>
+                  </button>
+                  <button
+                    class="isla-timer-circle-btn is-cancel"
+                    aria-label="Cancel Timer"
+                    title="Hủy hẹn giờ"
+                    onClick={cancelTimer}
+                  >
+                    <TimerCancelIcon />
+                  </button>
+                </div>
+                <span class="isla-timer-run-digits">{formatElapsed(timerRemainingSecs())}</span>
               </div>
             </Show>
 
@@ -1134,17 +1516,25 @@ export function NotchShell() {
             </Show>
           </div>
 
-          {/* Right Bubble: Earbuds in `during_playback` OR blooms into `connected_right` */}
+          {/* Right Bubble: Timer icon when Timer running, OR Earbuds / `connected_right` */}
           <div
             role="button"
             tabIndex={0}
             class="isla-bubble-content"
-            aria-label={bluetooth()?.device_name ?? "Bluetooth Earbuds"}
+            aria-label={
+              rightBubbleKind() === "timer"
+                ? "Active Timer"
+                : bluetooth()?.device_name ?? "Bluetooth Earbuds"
+            }
             onClick={handleBubbleClick}
           >
             <Show
               when={visualState() === "connected_right" && bluetooth()}
-              fallback={<EarbudsIcon size={21} />}
+              fallback={
+                <Show when={rightBubbleKind() === "timer"} fallback={<EarbudsIcon size={21} />}>
+                  <TimerDialIcon size={19} />
+                </Show>
+              }
             >
               {(bt) => (
                 <div class="isla-connected">

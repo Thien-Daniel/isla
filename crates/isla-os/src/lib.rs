@@ -20,6 +20,8 @@ mod windows_media;
 #[cfg(windows)]
 mod windows_meeting;
 #[cfg(windows)]
+mod windows_network;
+#[cfg(windows)]
 mod windows_overlay;
 #[cfg(windows)]
 mod windows_privacy;
@@ -128,12 +130,21 @@ pub enum MeetingAction {
     EndCall { hwnd: isize, platform_id: String },
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkStatusSnapshot {
+    pub airplane_mode: bool,
+    pub connected: bool,
+    pub has_internet: bool,
+    pub network_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LiveOsSnapshot {
     pub media: Option<MediaSessionSnapshot>,
     pub bluetooth: Option<BluetoothAudioSnapshot>,
     pub privacy: PrivacyDotsSnapshot,
     pub meeting: Option<MeetingSnapshot>,
+    pub network: NetworkStatusSnapshot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -199,6 +210,35 @@ pub fn poll_live_os_state() -> LiveOsSnapshot {
         bluetooth: poll_connected_bluetooth_audio(),
         privacy,
         meeting,
+        network: poll_network_status(),
+    }
+}
+
+pub fn poll_network_status() -> NetworkStatusSnapshot {
+    #[cfg(windows)]
+    {
+        windows_network::poll_network_status()
+    }
+    #[cfg(not(windows))]
+    {
+        NetworkStatusSnapshot {
+            airplane_mode: false,
+            connected: true,
+            has_internet: true,
+            network_name: None,
+        }
+    }
+}
+
+pub fn open_windows_settings(target: &str) -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_network::open_windows_settings(target)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        Err(OsBridgeError::UnsupportedPlatform("windows settings"))
     }
 }
 

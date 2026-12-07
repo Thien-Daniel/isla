@@ -32,11 +32,19 @@ export interface MeetingSnapshot {
   started_at_unix: number;
 }
 
+export interface NetworkStatusSnapshot {
+  airplane_mode: boolean;
+  connected: boolean;
+  has_internet: boolean;
+  network_name: string | null;
+}
+
 export interface LiveOsSnapshot {
   media: MediaSessionSnapshot | null;
   bluetooth: BluetoothAudioSnapshot | null;
   privacy: PrivacyDotsSnapshot;
   meeting: MeetingSnapshot | null;
+  network?: NetworkStatusSnapshot;
 }
 
 export type MeetingActionPayload =
@@ -61,6 +69,9 @@ export type NotchVisualState =
   | "call_with_bt"
   | "call_card"
   | "call_left"
+  | "timer_compact"
+  | "timer_setup"
+  | "timer_running"
   | "playing"
   | "playing_with_call"
   | "playdeck"
@@ -73,6 +84,8 @@ export type NotchVisualState =
   | "hud_brightness"
   | "hud_silent"
   | "hud_copy"
+  | "hud_airplane"
+  | "hud_wifi"
   | "launcher";
 
 export type MiniAppId =

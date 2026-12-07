@@ -51,6 +51,24 @@
   --notch-call-h: 154px;
   --notch-call-r: 38px;
 
+  --notch-timer-setup-w: 356px;
+  --notch-timer-setup-h: 184px;
+  --notch-timer-setup-r: 40px;
+
+  --notch-timer-run-w: 356px;
+  --notch-timer-run-h: 84px;
+  --notch-timer-run-r: 42px;
+
+  --notch-airplane-w: 356px;
+  --notch-airplane-h: 132px;
+  --notch-airplane-r: 34px;
+
+  --notch-wifi-w: 356px;
+  --notch-wifi-h: 148px;
+  --notch-wifi-r: 34px;
+
+  --notch-launcher-w: 416px;
+
   --notch-hud-w: 356px;
   --notch-hud-h: 74px;
   --notch-hud-r: 37px;
@@ -59,7 +77,6 @@
   --notch-copy-h: 74px;
   --notch-copy-r: 37px;
 
-  --notch-launcher-w: 364px;
   --notch-launcher-h: 82px;
   --notch-launcher-r: 41px;
 

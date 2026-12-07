@@ -34,6 +34,7 @@
 .isla-notch-cluster.is-hovered[data-state="normal"],
 .isla-notch-cluster.is-hovered[data-state="privacy"],
 .isla-notch-cluster.is-hovered[data-state="call"],
+.isla-notch-cluster.is-hovered[data-state="timer_compact"],
 .isla-notch-cluster.is-hovered[data-state="playing"],
 .isla-notch-cluster.is-hovered[data-state="connect"] {
   transform: scale(1.035);
@@ -186,6 +187,8 @@
 .isla-notch-cluster[data-state="playing"] .isla-pill-content,
 .isla-notch-cluster[data-state="call"] .isla-pill-shape,
 .isla-notch-cluster[data-state="call"] .isla-pill-content,
+.isla-notch-cluster[data-state="timer_compact"] .isla-pill-shape,
+.isla-notch-cluster[data-state="timer_compact"] .isla-pill-content,
 .isla-notch-cluster[data-state="connect"] .isla-pill-shape,
 .isla-notch-cluster[data-state="connect"] .isla-pill-content {
   width: var(--notch-compact-w);
@@ -198,6 +201,34 @@
   width: var(--notch-call-w);
   height: var(--notch-call-h);
   border-radius: var(--notch-call-r);
+}
+
+.isla-notch-cluster[data-state="timer_setup"] .isla-pill-shape,
+.isla-notch-cluster[data-state="timer_setup"] .isla-pill-content {
+  width: var(--notch-timer-setup-w);
+  height: var(--notch-timer-setup-h);
+  border-radius: var(--notch-timer-setup-r);
+}
+
+.isla-notch-cluster[data-state="timer_running"] .isla-pill-shape,
+.isla-notch-cluster[data-state="timer_running"] .isla-pill-content {
+  width: var(--notch-timer-run-w);
+  height: var(--notch-timer-run-h);
+  border-radius: var(--notch-timer-run-r);
+}
+
+.isla-notch-cluster[data-state="hud_airplane"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_airplane"] .isla-pill-content {
+  width: var(--notch-airplane-w);
+  height: var(--notch-airplane-h);
+  border-radius: var(--notch-airplane-r);
+}
+
+.isla-notch-cluster[data-state="hud_wifi"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_wifi"] .isla-pill-content {
+  width: var(--notch-wifi-w);
+  height: var(--notch-wifi-h);
+  border-radius: var(--notch-wifi-r);
 }
 
 .isla-notch-cluster[data-state="hud_volume"] .isla-pill-shape,
@@ -1236,6 +1267,314 @@
 
 .isla-call-btn.is-hangup:active {
   transform: scale(0.95);
+}
+
+/* ============================================================================
+   1:1 Set Timer Wheel Picker (Apple Swipe Motion Blur) & Running Timer Card
+   ============================================================================ */
+.isla-timer-compact-time {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  color: #ff9f0a;
+  font-variant-numeric: tabular-nums;
+  padding-right: 4px;
+}
+
+.isla-timer-setup {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-timer-setup-w);
+  height: var(--notch-timer-setup-h);
+  padding: 14px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: default;
+  animation: islaDelayedFade 220ms var(--ease-fade);
+}
+
+.isla-dial-viewport {
+  position: relative;
+  width: 100%;
+  height: 82px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 13%, #000 87%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 13%, #000 87%, transparent 100%);
+}
+
+.isla-dial-viewport:active {
+  cursor: grabbing;
+}
+
+.isla-dial-track {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 70px;
+  display: flex;
+  align-items: flex-end;
+  will-change: transform, filter;
+  transition: filter 150ms ease-out;
+}
+
+.isla-dial-track.is-snapping {
+  transition:
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 150ms ease-out;
+}
+
+.isla-dial-tick-col {
+  position: relative;
+  width: 12px;
+  height: 68px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.isla-dial-num {
+  position: absolute;
+  top: 0;
+  font-size: 15.5px;
+  font-weight: 500;
+  line-height: 1;
+  color: #ff9f0a;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.isla-dial-bar {
+  width: 4.5px;
+  height: 27px;
+  border-radius: 3px;
+  background: rgba(255, 159, 10, 0.32);
+  transition: background 90ms ease;
+}
+
+.isla-dial-bar.is-major {
+  height: 36px;
+}
+
+.isla-dial-bar.is-filled {
+  background: #ff9f0a;
+}
+
+.isla-dial-bar.is-current {
+  background: #ffb340;
+}
+
+.isla-dial-pointer {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 7px solid #ffffff;
+  pointer-events: none;
+}
+
+.isla-timer-setup-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.isla-timer-start-btn {
+  appearance: none;
+  border: none;
+  width: 152px;
+  height: 46px;
+  border-radius: 23px;
+  background: #2c2c2e;
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 150ms ease, transform 140ms var(--spring-size);
+}
+
+.isla-timer-start-btn:hover {
+  background: #3a3a3c;
+  transform: scale(1.03);
+}
+
+.isla-timer-start-btn:active {
+  transform: scale(0.95);
+}
+
+.isla-timer-big-readout {
+  font-size: 42px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: #ff9f0a;
+  font-variant-numeric: tabular-nums;
+  transition: filter 150ms ease-out;
+}
+
+/* 1:1 Running Timer Card (`3:35`, Pause + Cancel) */
+.isla-timer-running {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-timer-run-w);
+  height: var(--notch-timer-run-h);
+  padding: 0 22px 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: default;
+  animation: islaPureFade 190ms var(--ease-fade);
+}
+
+.isla-timer-run-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.isla-timer-circle-btn {
+  appearance: none;
+  border: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 140ms var(--spring-size), filter 150ms ease;
+}
+
+.isla-timer-circle-btn.is-pause {
+  background: rgba(255, 159, 10, 0.34);
+}
+
+.isla-timer-circle-btn.is-cancel {
+  background: #545458;
+}
+
+.isla-timer-circle-btn:hover {
+  filter: brightness(1.14);
+  transform: scale(1.05);
+}
+
+.isla-timer-circle-btn:active {
+  transform: scale(0.93);
+}
+
+.isla-timer-run-digits {
+  font-size: 44px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: #ff9f0a;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   1:1 Airplane Mode & Wi-Fi / Network Status Cards
+   ============================================================================ */
+.isla-net-card {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-wifi-w);
+  height: 100%;
+  padding: 18px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: default;
+  animation: islaDelayedFade 220ms var(--ease-fade);
+}
+
+.isla-net-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 4px;
+}
+
+.isla-net-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.isla-net-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.28;
+  color: #ffffff;
+}
+
+.isla-net-sub {
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.32;
+  color: rgba(235, 235, 245, 0.56);
+}
+
+.isla-net-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.isla-net-btn {
+  appearance: none;
+  border: none;
+  flex: 1;
+  height: 42px;
+  border-radius: 21px;
+  background: #2c2c2e;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 150ms ease, transform 140ms var(--spring-size);
+}
+
+.isla-net-btn:hover {
+  background: #3a3a3c;
+  transform: scale(1.02);
+}
+
+.isla-net-btn:active {
+  transform: scale(0.96);
+}
+
+.isla-net-btn.is-blue {
+  background: rgba(10, 132, 255, 0.16);
+  color: #409cff;
+}
+
+.isla-net-btn.is-blue:hover {
+  background: rgba(10, 132, 255, 0.25);
 }
 
 .isla-waveform.is-paused .wave-bar {

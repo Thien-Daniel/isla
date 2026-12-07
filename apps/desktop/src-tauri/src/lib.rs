@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
-    configure_notch_overlay_hwnd, inspect_clipboard_preview, perform_meeting_action,
-    poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence, send_media_command,
-    set_lcd_brightness, set_master_mute, set_master_volume, tick_overlay_cursor, LiveOsSnapshot,
-    MediaControlCommand, MeetingAction, NotchHitBounds, SystemHudEvent,
+    configure_notch_overlay_hwnd, inspect_clipboard_preview, open_windows_settings,
+    perform_meeting_action, poll_audio_and_brightness, poll_live_os_state,
+    read_clipboard_sequence, send_media_command, set_lcd_brightness, set_master_mute,
+    set_master_volume, tick_overlay_cursor, LiveOsSnapshot, MediaControlCommand, MeetingAction,
+    NotchHitBounds, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -126,6 +127,11 @@ async fn meeting_action(app: AppHandle, action: MeetingAction) -> Result<(), Str
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_system_settings(target: String) -> Result<(), String> {
+    open_windows_settings(&target).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -378,6 +384,7 @@ pub fn run() {
             get_live_state,
             media_command,
             meeting_action,
+            open_system_settings,
             set_system_volume,
             set_system_mute,
             set_system_brightness,
