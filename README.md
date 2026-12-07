@@ -1,8 +1,7 @@
 <div align="center">
   <img src="design/brand/isla-logo.png" alt="iSla Icon" width="116" />
   <br />
-  <br />
-  <img src="design/brand/isla-banner.png" alt="iSla Banner" width="780" />
+
 </div>
 
 # iSla
