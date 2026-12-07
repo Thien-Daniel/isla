@@ -1156,12 +1156,26 @@
   transform: translateX(-50%);
   width: var(--notch-call-w);
   height: var(--notch-call-h);
-  padding: 18px 20px 18px 20px;
+  padding: 22px 24px 22px 24px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaDelayedFade 240ms var(--ease-fade);
+  animation: islaCallReveal 390ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes islaCallReveal {
+  0%,
+  42% {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.91);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+    filter: blur(0px);
+  }
 }
 
 .isla-call-top {
@@ -1246,15 +1260,15 @@
 .isla-call-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
 }
 
 .isla-call-btn {
   appearance: none;
   border: none;
-  height: 48px;
-  width: 48px;
-  border-radius: 24px;
+  height: 46px;
+  width: 46px;
+  border-radius: 23px;
   background: #2c2c2e;
   color: #ffffff;
   display: flex;
