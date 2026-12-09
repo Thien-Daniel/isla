@@ -497,6 +497,28 @@ pub fn set_window_bounds_atomic(raw_hwnd: isize, x: i32, y: i32, width: i32, hei
     }
 }
 
+pub fn configure_mini_app_hwnd(raw_hwnd: isize, aumid: &str, display_name: &str) {
+    #[cfg(windows)]
+    {
+        windows_overlay::configure_mini_app_hwnd(raw_hwnd, aumid, display_name);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (raw_hwnd, aumid, display_name);
+    }
+}
+
+pub fn bring_mini_app_to_front(raw_hwnd: isize) {
+    #[cfg(windows)]
+    {
+        windows_overlay::bring_mini_app_to_front(raw_hwnd);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = raw_hwnd;
+    }
+}
+
 pub fn tick_overlay_cursor(
     raw_hwnd: isize,
     bounds: NotchHitBounds,

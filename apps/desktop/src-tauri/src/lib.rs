@@ -12,17 +12,17 @@ use isla_auth::{
 };
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
-    configure_notch_overlay_hwnd, inspect_clipboard_preview, open_windows_settings,
-    perform_meeting_action, poll_audio_and_brightness, poll_live_os_state,
-    read_clipboard_sequence, send_media_command, set_lcd_brightness, set_master_mute,
-    set_master_volume, set_window_bounds_atomic, switch_input_language, tick_overlay_cursor,
-    toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand, MeetingAction,
-    NotchHitBounds, SystemHudEvent,
+    bring_mini_app_to_front, configure_mini_app_hwnd, configure_notch_overlay_hwnd,
+    inspect_clipboard_preview, open_windows_settings, perform_meeting_action,
+    poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence, send_media_command,
+    set_lcd_brightness, set_master_mute, set_master_volume, set_window_bounds_atomic,
+    switch_input_language, tick_overlay_cursor, toggle_capslock, KeyboardHudPoller, LiveOsSnapshot,
+    MediaControlCommand, MeetingAction, NotchHitBounds, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
+    image::Image as TauriImage, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -51,12 +51,23 @@ impl MiniAppId {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Calendar => "Calendar",
-            Self::Notes => "Notes",
-            Self::Reminders => "Reminders",
-            Self::Calculator => "Calculator",
-            Self::Weather => "Weather",
-            Self::Settings => "Settings",
+            Self::Calendar => "Lịch",
+            Self::Notes => "Ghi chú",
+            Self::Reminders => "Lời nhắc",
+            Self::Calculator => "Máy tính",
+            Self::Weather => "Thời tiết",
+            Self::Settings => "Cài đặt",
+        }
+    }
+
+    fn aumid(self) -> &'static str {
+        match self {
+            Self::Calendar => "app.isla.mini.calendar",
+            Self::Notes => "app.isla.mini.notes",
+            Self::Reminders => "app.isla.mini.reminders",
+            Self::Calculator => "app.isla.mini.calculator",
+            Self::Weather => "app.isla.mini.weather",
+            Self::Settings => "app.isla.mini.settings",
         }
     }
 
@@ -195,31 +206,206 @@ fn update_notch_bounds(
     Ok(())
 }
 
+/// Renders a crisp 32x32 RGBA macOS-style squircle taskbar icon per Mini-App so each
+/// independent taskbar button has its own recognizable icon instead of sharing `iSla`'s logo.
+fn build_mini_app_taskbar_icon(id: MiniAppId) -> TauriImage<'static> {
+    const SIZE: usize = 32;
+    let mut rgba = vec![0u8; SIZE * SIZE * 4];
+
+    let mut put = |x: usize, y: usize, r: u8, g: u8, b: u8, a: u8| {
+        if x >= SIZE || y >= SIZE || a == 0 {
+            return;
+        }
+        let idx = (y * SIZE + x) * 4;
+        if a == 255 || rgba[idx + 3] == 0 {
+            rgba[idx] = r;
+            rgba[idx + 1] = g;
+            rgba[idx + 2] = b;
+            rgba[idx + 3] = a;
+        } else {
+            let af = a as f32 / 255.0;
+            let inv = 1.0 - af;
+            rgba[idx] = (r as f32 * af + rgba[idx] as f32 * inv) as u8;
+            rgba[idx + 1] = (g as f32 * af + rgba[idx + 1] as f32 * inv) as u8;
+            rgba[idx + 2] = (b as f32 * af + rgba[idx + 2] as f32 * inv) as u8;
+            rgba[idx + 3] = 255;
+        }
+    };
+
+    let in_squircle = |x: f32, y: f32| -> bool {
+        let nx = (x - 15.5).abs() / 15.0;
+        let ny = (y - 15.5).abs() / 15.0;
+        nx.powf(4.2) + ny.powf(4.2) <= 1.0
+    };
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let fx = x as f32;
+            let fy = y as f32;
+            if !in_squircle(fx, fy) {
+                continue;
+            }
+            let t = fy / 31.0;
+            match id {
+                MiniAppId::Calculator => {
+                    // Silver squircle + dark calculator body + orange right column dots
+                    let bg = (224.0 - 28.0 * t) as u8;
+                    put(x, y, bg, bg, bg + 3, 255);
+                    if (8..=23).contains(&x) && (4..=27).contains(&y) {
+                        put(x, y, 36, 37, 40, 255);
+                    }
+                    if (10..=21).contains(&x) && (6..=11).contains(&y) {
+                        put(x, y, 124, 125, 130, 255);
+                    }
+                    for &(cx, cy, orange) in &[
+                        (11.5f32, 15.5f32, false),
+                        (16.0, 15.5, false),
+                        (20.5, 15.5, true),
+                        (11.5, 20.0, false),
+                        (16.0, 20.0, false),
+                        (20.5, 20.0, true),
+                        (11.5, 24.5, false),
+                        (16.0, 24.5, false),
+                        (20.5, 24.5, true),
+                    ] {
+                        if (fx - cx).hypot(fy - cy) <= 1.65 {
+                            if orange {
+                                put(x, y, 255, 149, 0, 255);
+                            } else {
+                                put(x, y, 228, 228, 232, 255);
+                            }
+                        }
+                    }
+                }
+                MiniAppId::Weather => {
+                    // Azure sky gradient + golden sun + soft white cloud
+                    let r = (46.0 - 34.0 * t) as u8;
+                    let g = (162.0 - 74.0 * t) as u8;
+                    let b = (255.0 - 50.0 * t) as u8;
+                    put(x, y, r, g, b, 255);
+                    if (fx - 20.5).hypot(fy - 13.5) <= 6.0 {
+                        put(x, y, 255, 208, 42, 255);
+                    }
+                    let in_cloud = (fx - 13.5).hypot(fy - 17.5) <= 6.2
+                        || (fx - 20.0).hypot(fy - 19.5) <= 5.0
+                        || (fx - 8.5).hypot(fy - 20.2) <= 4.0
+                        || ((8..=21).contains(&x) && (18..=24).contains(&y));
+                    if in_cloud {
+                        let cg = (252.0 - 24.0 * ((fy - 12.0).max(0.0) / 14.0)) as u8;
+                        put(x, y, cg, cg.saturating_add(4), 255, 242);
+                    }
+                }
+                MiniAppId::Notes => {
+                    // Warm white notepad + yellow top band + ruled lines
+                    if y < 9 {
+                        put(x, y, 255, 210, 18, 255);
+                    } else {
+                        put(x, y, 248, 248, 244, 255);
+                        if y == 10 || y == 17 || y == 24 {
+                            put(x, y, 206, 206, 212, 255);
+                        }
+                    }
+                }
+                MiniAppId::Reminders => {
+                    // Clean white + Blue/Red/Orange dots + gray bars
+                    put(x, y, 250, 250, 253, 255);
+                    for &(cy, col) in &[
+                        (8.5f32, (0u8, 122u8, 255u8)),
+                        (16.0, (255, 59, 48)),
+                        (23.5, (255, 149, 0)),
+                    ] {
+                        let d = (fx - 8.0).hypot(fy - cy);
+                        if d <= 3.0 {
+                            put(x, y, col.0, col.1, col.2, 255);
+                        }
+                        if d <= 1.3 {
+                            put(x, y, 235, 242, 252, 255);
+                        }
+                        if (13..=26).contains(&x) && (fy - cy).abs() <= 0.9 {
+                            put(x, y, 174, 174, 180, 255);
+                        }
+                    }
+                }
+                MiniAppId::Calendar => {
+                    // White card + red header bar + dark calendar date block
+                    put(x, y, 250, 250, 253, 255);
+                    if y < 10 {
+                        put(x, y, 255, 59, 48, 255);
+                    } else if (11..=20).contains(&x) && (14..=25).contains(&y) {
+                        if x <= 14 || y <= 17 || (x >= 17 && y >= 22) || y == 20 {
+                            put(x, y, 36, 36, 40, 255);
+                        }
+                    }
+                }
+                MiniAppId::Settings => {
+                    // Metallic gray squircle + white gear ring
+                    let bg = (150.0 - 44.0 * t) as u8;
+                    put(x, y, bg, bg + 1, bg + 5, 255);
+                    let d = (fx - 15.5).hypot(fy - 15.5);
+                    if (d >= 7.5 && d <= 11.2) || d <= 3.4 {
+                        put(x, y, 240, 241, 245, 255);
+                    }
+                }
+            }
+        }
+    }
+
+    TauriImage::new_owned(rgba, SIZE as u32, SIZE as u32)
+}
+
 /// IMPORTANT: `async fn` prevents WebView2 creation deadlock on Windows main STA thread!
 /// Uses `index.html` + window label routing (`mini-*`) to avoid URL `#` percent-encoding 404s.
+/// Gives each Mini-App its own independent Windows Taskbar entry (AUMID + icon) and pops it
+/// immediately to the front & focused even when launched from the `WS_EX_NOACTIVATE` Notch.
 #[tauri::command]
 async fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
     let label = id.window_label();
     if let Some(existing) = app.get_webview_window(label) {
         let _ = existing.unminimize();
         let _ = existing.show();
-        existing.set_focus().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        if let Ok(hwnd) = existing.hwnd() {
+            let raw = hwnd.0 as isize;
+            configure_mini_app_hwnd(raw, id.aumid(), id.title());
+            bring_mini_app_to_front(raw);
+        }
+        let _ = existing.set_focus();
         return Ok(());
     }
 
     let (width, height) = id.default_size();
     let resizable = !matches!(id, MiniAppId::Calculator);
-    WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
+    let win = WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
         .title(id.title())
         .inner_size(width, height)
         .resizable(resizable)
         .decorations(false)
         .transparent(true)
         .shadow(false)
+        .skip_taskbar(false)
+        .visible(false)
         .center()
         .focused(true)
         .build()
         .map_err(|e| e.to_string())?;
+
+    let _ = win.set_icon(build_mini_app_taskbar_icon(id));
+
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        let raw = hwnd.0 as isize;
+        // Set unique AUMID BEFORE first ShowWindow so Windows Taskbar creates a separate tab immediately!
+        configure_mini_app_hwnd(raw, id.aumid(), id.title());
+        bring_mini_app_to_front(raw);
+        // Second gentle front-focus nudge after WebView2 child HWND initializes
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(160));
+            bring_mini_app_to_front(raw);
+        });
+    }
+
+    let _ = win.show();
+    let _ = win.set_focus();
 
     Ok(())
 }
