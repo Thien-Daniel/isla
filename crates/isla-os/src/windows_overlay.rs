@@ -201,7 +201,8 @@ pub fn configure_mini_app_hwnd(raw_hwnd: isize, aumid: &str, display_name: &str)
         let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
 
         // Assign unique per-app AUMID & display name so Windows Taskbar & WacOS give it a separate tab
-        if let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(hwnd) {
+        let store_res: windows::core::Result<IPropertyStore> = SHGetPropertyStoreForWindow(hwnd);
+        if let Ok(store) = store_res {
             let id_prop = PROPVARIANT::from(aumid);
             let name_prop = PROPVARIANT::from(display_name);
             let _ = store.SetValue(&PKEY_APP_USER_MODEL_ID, &id_prop);
