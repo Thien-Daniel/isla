@@ -51,6 +51,7 @@ import {
   RemindersAppIcon,
   SettingsAppIcon,
 } from "./AppIcons";
+import { tr } from "../i18n";
 import {
   ArrowDirection,
   BatteryStatusSnapshot,
@@ -102,13 +103,13 @@ const DEV_DEMO_BLUETOOTH: BluetoothAudioSnapshot = {
   battery_percent: 90,
 };
 
-const MINI_APP_DOCK: Array<{ id: MiniAppId; label: string }> = [
-  { id: "calculator", label: "Máy tính" },
-  { id: "weather", label: "Thời tiết" },
-  { id: "notes", label: "Ghi chú" },
-  { id: "reminders", label: "Lời nhắc" },
-  { id: "calendar", label: "Lịch" },
-  { id: "settings", label: "Cài đặt" },
+const MINI_APP_DOCK: Array<{ id: MiniAppId; vi: string; en: string }> = [
+  { id: "calculator", vi: "Máy tính", en: "Calc" },
+  { id: "weather", vi: "Thời tiết", en: "Weather" },
+  { id: "notes", vi: "Ghi chú", en: "Notes" },
+  { id: "reminders", vi: "Lời nhắc", en: "Reminders" },
+  { id: "calendar", vi: "Lịch", en: "Calendar" },
+  { id: "settings", vi: "Cài đặt", en: "Settings" },
 ];
 
 function renderDockIcon(id: MiniAppId) {
@@ -1508,7 +1509,7 @@ export function NotchShell() {
                     >
                       {copyPreview()}
                     </span>
-                    <span class="isla-hud-copy-sub">Đã sao chép</span>
+                    <span class="isla-hud-copy-sub">{tr("Đã sao chép", "Copied")}</span>
                   </div>
                 </div>
                 <CopyCheckCircleIcon />
@@ -1524,24 +1525,24 @@ export function NotchShell() {
                     e.stopPropagation();
                     openExpanded(timerActive() ? "timer_running" : "timer_setup");
                   }}
-                  title="Đồng hồ & Hẹn giờ"
+                  title={tr("Đồng hồ & Hẹn giờ", "Clock & Timer")}
                 >
                   <span class="isla-app-icon-box">
                     <LiveClockAppIcon size={38} />
                   </span>
-                  <span class="isla-app-tile-label">Đồng hồ</span>
+                  <span class="isla-app-tile-label">{tr("Đồng hồ", "Clock")}</span>
                 </button>
                 <For each={MINI_APP_DOCK}>
                   {(item) => (
                     <button
                       class="isla-app-tile"
                       onClick={(e) => launchMiniApp(item.id, e)}
-                      title={item.label}
+                      title={tr(item.vi, item.en)}
                     >
                       <span class="isla-app-icon-box">
                         {renderDockIcon(item.id)}
                       </span>
-                      <span class="isla-app-tile-label">{item.label}</span>
+                      <span class="isla-app-tile-label">{tr(item.vi, item.en)}</span>
                     </button>
                   )}
                 </For>
@@ -1615,10 +1616,10 @@ export function NotchShell() {
                     <span class="isla-welcome-title">Welcome to iSla</span>
                     <span class="isla-welcome-sub">
                       {welcomeReason() === "unlock"
-                        ? "Chào mừng trở lại"
+                        ? tr("Chào mừng trở lại", "Welcome back")
                         : welcomeReason() === "lock"
-                          ? "Khóa phiên làm việc"
-                          : "Dynamic Island đã sẵn sàng"}
+                          ? tr("Khóa phiên làm việc", "Session locked")
+                          : tr("Dynamic Island đã sẵn sàng", "Dynamic Island is ready")}
                     </span>
                   </div>
                 </div>

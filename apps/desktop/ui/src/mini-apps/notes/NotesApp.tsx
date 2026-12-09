@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, onMount } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { tr } from "../../i18n";
 import "./notes.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -181,9 +182,9 @@ export function NotesApp() {
 
   const folderDisplayTitle = createMemo(() => {
     const f = selectedFolder();
-    if (f === "all") return "Tất cả iCloud";
-    if (f === "deleted") return "Đã xóa gần đây";
-    return folders().find((x) => x.id === f)?.name ?? "Ghi chú";
+    if (f === "all") return tr("Tất cả iCloud", "All iCloud");
+    if (f === "deleted") return tr("Đã xóa gần đây", "Recently Deleted");
+    return folders().find((x) => x.id === f)?.name ?? tr("Ghi chú", "Notes");
   });
 
   function folderNameById(id: string): string {
@@ -293,7 +294,7 @@ export function NotesApp() {
             onClick={() => setSelectedFolder("all")}
           >
             <FolderSvg />
-            <span class="notes-folder-name">Tất cả iCloud</span>
+            <span class="notes-folder-name">{tr("Tất cả iCloud", "All iCloud")}</span>
             <span class="notes-folder-count">{activeNotesCount()}</span>
           </button>
 
@@ -320,7 +321,7 @@ export function NotesApp() {
             onClick={() => setSelectedFolder("deleted")}
           >
             <TrashSvg />
-            <span class="notes-folder-name">Đã xóa gần đây</span>
+            <span class="notes-folder-name">{tr("Đã xóa gần đây", "Recently Deleted")}</span>
             <Show when={deletedCount() > 0}>
               <span class="notes-folder-count">{deletedCount()}</span>
             </Show>
@@ -348,19 +349,21 @@ export function NotesApp() {
             </Show>
             <div>
               <div class="notes-list-title">{folderDisplayTitle()}</div>
-              <div class="notes-list-sub">{visibleNotes().length} ghi chú</div>
+              <div class="notes-list-sub">
+                {visibleNotes().length} {tr("ghi chú", "notes")}
+              </div>
             </div>
           </div>
           <button
             class="notes-glass-btn"
-            title="Tùy chọn"
+            title={tr("Tùy chọn", "Options")}
             onClick={() => setMoreMenuOpen(!moreMenuOpen())}
           >
             •••
           </button>
         </div>
 
-        <div class="notes-group-hdr">Hôm nay</div>
+        <div class="notes-group-hdr">{tr("Hôm nay", "Today")}</div>
 
         <div class="notes-cards-scroll">
           <For each={visibleNotes()}>

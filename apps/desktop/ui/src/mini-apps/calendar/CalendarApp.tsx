@@ -1,5 +1,6 @@
 import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { tr } from "../../i18n";
 import "./calendar.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -251,7 +252,7 @@ export function CalendarApp() {
           <button class="mac-dot min" title="Thu nhỏ" onClick={minWin} />
           <span class="mac-dot max" />
         </div>
-        <span class="cal-titlebar-label">Lịch</span>
+        <span class="cal-titlebar-label">{tr("Lịch", "Calendar")}</span>
         <span style={{ width: "52px" }} />
       </header>
 
@@ -260,13 +261,15 @@ export function CalendarApp() {
         <div class="cal-toolbar-left">
           <button
             class="cal-sidebar-toggle"
-            title="Ẩn/hiện thanh bên"
+            title={tr("Ẩn/hiện thanh bên", "Toggle Sidebar")}
             onClick={() => setSidebarOpen(!sidebarOpen())}
           >
             <SidebarSvg />
           </button>
           <div class="cal-heading">
-            <span class="cal-heading-month">Tháng {cursorDate().getMonth() + 1}</span>
+            <span class="cal-heading-month">
+              {tr(`Tháng ${cursorDate().getMonth() + 1}`, cursorDate().toLocaleDateString("en-US", { month: "long" }))}
+            </span>
             <span class="cal-heading-year">{cursorDate().getFullYear()}</span>
           </div>
         </div>
@@ -274,10 +277,10 @@ export function CalendarApp() {
         <div class="cal-segmented">
           <For
             each={[
-              { id: "day" as CalView, label: "Ngày" },
-              { id: "week" as CalView, label: "Tuần" },
-              { id: "month" as CalView, label: "Tháng" },
-              { id: "year" as CalView, label: "Năm" },
+              { id: "day" as CalView, vi: "Ngày", en: "Day" },
+              { id: "week" as CalView, vi: "Tuần", en: "Week" },
+              { id: "month" as CalView, vi: "Tháng", en: "Month" },
+              { id: "year" as CalView, vi: "Năm", en: "Year" },
             ]}
           >
             {(tab) => (
@@ -285,7 +288,7 @@ export function CalendarApp() {
                 class={`cal-seg-btn ${view() === tab.id ? "is-active" : ""}`}
                 onClick={() => switchView(tab.id)}
               >
-                {tab.label}
+                {tr(tab.vi, tab.en)}
               </button>
             )}
           </For>
@@ -296,7 +299,7 @@ export function CalendarApp() {
             ‹
           </button>
           <button class="cal-nav-btn is-pill" onClick={goToday}>
-            Hôm nay
+            {tr("Hôm nay", "Today")}
           </button>
           <button class="cal-nav-btn" onClick={() => shiftPeriod(1)}>
             ›
@@ -308,7 +311,7 @@ export function CalendarApp() {
         {/* Left Sidebar */}
         <Show when={sidebarOpen()}>
           <aside class="cal-sidebar">
-            <div class="cal-sidebar-title">Lịch</div>
+            <div class="cal-sidebar-title">{tr("Lịch", "Calendars")}</div>
             <For each={categories()}>
               {(cat) => (
                 <button class="cal-cat-row" onClick={() => toggleCategory(cat.id)}>

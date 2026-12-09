@@ -33,6 +33,7 @@ import {
   toSignedBigInt,
   unaryOpLabel,
 } from "./calcEngine";
+import { tr } from "../../i18n";
 import "./calculator.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -1092,7 +1093,7 @@ export function CalculatorApp() {
             <div class="calc-history-list">
               <Show
                 when={history().length > 0}
-                fallback={<div class="calc-history-empty">Chưa có lịch sử</div>}
+                fallback={<div class="calc-history-empty">{tr("Chưa có lịch sử", "No History")}</div>}
               >
                 <For each={history()}>
                   {(item) => (
@@ -1118,7 +1119,7 @@ export function CalculatorApp() {
             <Show when={history().length > 0}>
               <div class="calc-sidebar-footer">
                 <button class="calc-clear-history-btn" onClick={clearHistory}>
-                  Xóa lịch sử
+                  {tr("Xóa lịch sử", "Clear History")}
                 </button>
               </div>
             </Show>
@@ -1170,7 +1171,7 @@ export function CalculatorApp() {
                   <CheckIcon />
                 </Show>
               </span>
-              <span class="calc-menu-label">Cơ bản</span>
+              <span class="calc-menu-label">{tr("Cơ bản", "Basic")}</span>
               <span class="calc-menu-shortcut">Ctrl+1</span>
             </button>
 
@@ -1180,7 +1181,7 @@ export function CalculatorApp() {
                   <CheckIcon />
                 </Show>
               </span>
-              <span class="calc-menu-label">Khoa học</span>
+              <span class="calc-menu-label">{tr("Khoa học", "Scientific")}</span>
               <span class="calc-menu-shortcut">Ctrl+2</span>
             </button>
 
@@ -1190,7 +1191,7 @@ export function CalculatorApp() {
                   <CheckIcon />
                 </Show>
               </span>
-              <span class="calc-menu-label">Lập trình viên</span>
+              <span class="calc-menu-label">{tr("Lập trình viên", "Programmer")}</span>
               <span class="calc-menu-shortcut">Ctrl+3</span>
             </button>
 
@@ -1206,7 +1207,7 @@ export function CalculatorApp() {
                   <CheckIcon />
                 </Show>
               </span>
-              <span class="calc-menu-label">Chuyển đổi</span>
+              <span class="calc-menu-label">{tr("Chuyển đổi", "Convert")}</span>
             </button>
 
             <button
@@ -1219,7 +1220,7 @@ export function CalculatorApp() {
                   <CheckIcon />
                 </Show>
               </span>
-              <span class="calc-menu-label">Chế độ RPN</span>
+              <span class="calc-menu-label">{tr("Chế độ RPN", "RPN Mode")}</span>
               <span class="calc-menu-shortcut">Ctrl+R</span>
             </button>
 
@@ -1227,7 +1228,7 @@ export function CalculatorApp() {
 
             <button class="calc-menu-item" disabled>
               <span class="calc-menu-check" />
-              <span class="calc-menu-label">Ghi chú toán học...</span>
+              <span class="calc-menu-label">{tr("Ghi chú toán học...", "Math Notes...")}</span>
             </button>
           </div>
         </Show>

@@ -27,6 +27,7 @@ import {
   uvInfo,
   windDirectionLabel,
 } from "./weatherSources";
+import { tr } from "../../i18n";
 import "./weather.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -359,7 +360,7 @@ export function WeatherApp() {
             <span style={{ opacity: 0.65, "font-size": "12px" }}>🔍</span>
             <input
               class="wx-search-input"
-              placeholder="Tìm kiếm thành phố..."
+              placeholder={tr("Tìm kiếm thành phố...", "Search city...")}
               value={searchQuery()}
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
             />
@@ -500,7 +501,9 @@ export function WeatherApp() {
                   {/* Hero Header */}
                   <div class="wx-hero">
                     <div class="wx-hero-eyebrow">
-                      {w().city.isMyLocation ? "VỊ TRÍ CỦA TÔI" : `${w().dayPhaseLabel} · ${w().localTimeStr}`}
+                      {w().city.isMyLocation
+                        ? tr("VỊ TRÍ CỦA TÔI", "MY LOCATION")
+                        : `${w().dayPhaseLabel} · ${w().localTimeStr}`}
                     </div>
                     <div class="wx-hero-city">{w().city.name}</div>
                     <div class="wx-hero-temp">
@@ -508,7 +511,7 @@ export function WeatherApp() {
                     </div>
                     <div class="wx-hero-cond">{w().conditionText}</div>
                     <div class="wx-hero-hl">
-                      C:{formatTemp(w().highC, config().tempUnit)}° &nbsp;T:
+                      {tr("C", "H")}:{formatTemp(w().highC, config().tempUnit)}° &nbsp;{tr("T", "L")}:
                       {formatTemp(w().lowC, config().tempUnit)}°
                     </div>
                   </div>
@@ -516,7 +519,7 @@ export function WeatherApp() {
                   {/* Row 1: Air Quality + Hourly Conditions */}
                   <div class="wx-bento-top">
                     <div class="wx-card">
-                      <div class="wx-card-hdr">CHẤT LƯỢNG KHÔNG KHÍ</div>
+                      <div class="wx-card-hdr">{tr("CHẤT LƯỢNG KHÔNG KHÍ", "AIR QUALITY")}</div>
                       <div class="wx-aqi-num">{w().aqi ?? "—"}</div>
                       <div class="wx-aqi-status">{aqi().label}</div>
                       <div class="wx-spectrum-bar">
@@ -528,13 +531,13 @@ export function WeatherApp() {
                     <div class="wx-card">
                       <div class="wx-hourly-hdr">
                         <div>
-                          <div class="wx-hourly-title">Diễn biến theo giờ</div>
+                          <div class="wx-hourly-title">{tr("Diễn biến theo giờ", "Conditions")}</div>
                           <div class="wx-hourly-sub">
                             {hourlyMode() === "temp"
-                              ? `Nhiệt độ (°${config().tempUnit.toUpperCase()})`
+                              ? `${tr("Nhiệt độ", "Temperature")} (°${config().tempUnit.toUpperCase()})`
                               : hourlyMode() === "rain"
-                                ? "Khả năng mưa (%)"
-                                : `Tốc độ gió (${windUnitText()})`}
+                                ? tr("Khả năng mưa (%)", "Precipitation (%)")
+                                : `${tr("Tốc độ gió", "Wind Speed")} (${windUnitText()})`}
                           </div>
                         </div>
                         <div class="wx-mode-pills">
@@ -695,12 +698,12 @@ export function WeatherApp() {
                   {/* Transparent Data Source Disclosure Footer */}
                   <footer class="wx-source-footer">
                     <div>
-                      <strong>Nguồn dữ liệu:</strong> Thời tiết bởi{" "}
-                      <strong>{w().weatherSourceName}</strong> ({w().weatherSourceDomain}) · Không
-                      khí: {w().aqiSource} · Định vị: {w().geoSourceName}
+                      <strong>{tr("Nguồn dữ liệu:", "Data Sources:")}</strong>{" "}
+                      {tr("Thời tiết bởi", "Weather by")} <strong>{w().weatherSourceName}</strong> (
+                      {w().weatherSourceDomain}) · AQI: {w().aqiSource} · Geo: {w().geoSourceName}
                     </div>
                     <button class="wx-source-btn" onClick={openSettings}>
-                      Đổi nguồn trong Cài đặt
+                      {tr("Đổi nguồn trong Cài đặt", "Change Source in Settings")}
                     </button>
                   </footer>
                 </>

@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, onMount } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { tr } from "../../i18n";
 import "./reminders.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -100,14 +101,17 @@ export function RemindersApp() {
 
   const viewMeta = createMemo<{ title: string; color: string }>(() => {
     const v = activeView();
-    if (v === "smart:today") return { title: "Hôm nay", color: "#0a84ff" };
-    if (v === "smart:scheduled") return { title: "Đã lên lịch", color: "#ff453a" };
-    if (v === "smart:all") return { title: "Tất cả", color: "#98989f" };
-    if (v === "smart:flagged") return { title: "Được gắn cờ", color: "#ff9f0a" };
-    if (v === "smart:completed") return { title: "Đã hoàn tất", color: "#8e8e93" };
+    if (v === "smart:today") return { title: tr("Hôm nay", "Today"), color: "#0a84ff" };
+    if (v === "smart:scheduled") return { title: tr("Đã lên lịch", "Scheduled"), color: "#ff453a" };
+    if (v === "smart:all") return { title: tr("Tất cả", "All"), color: "#98989f" };
+    if (v === "smart:flagged") return { title: tr("Được gắn cờ", "Flagged"), color: "#ff9f0a" };
+    if (v === "smart:completed") return { title: tr("Đã hoàn tất", "Completed"), color: "#8e8e93" };
     const id = v.replace("list:", "");
     const found = lists().find((l) => l.id === id);
-    return { title: found?.name ?? "Lời nhắc", color: found?.color ?? "#0a84ff" };
+    return {
+      title: found?.id === "default" ? tr("Lời nhắc", "Reminders") : (found?.name ?? tr("Lời nhắc", "Reminders")),
+      color: found?.color ?? "#0a84ff",
+    };
   });
 
   const filteredTasks = createMemo(() => {
@@ -178,12 +182,12 @@ export function RemindersApp() {
     if (IS_TAURI) void getCurrentWindow().startDragging();
   }
 
-  const smartCards: Array<{ id: SmartFilter; label: string; color: string; glyph: string }> = [
-    { id: "today", label: "Hôm nay", color: "#0a84ff", glyph: "📅" },
-    { id: "scheduled", label: "Đã lên lịch", color: "#ff453a", glyph: "🗓" },
-    { id: "all", label: "Tất cả", color: "#5e6068", glyph: "≡" },
-    { id: "flagged", label: "Được gắn cờ", color: "#ff9f0a", glyph: "⚑" },
-    { id: "completed", label: "Đã hoàn tất", color: "#6e7077", glyph: "✓" },
+  const smartCards: Array<{ id: SmartFilter; vi: string; en: string; color: string; glyph: string }> = [
+    { id: "today", vi: "Hôm nay", en: "Today", color: "#0a84ff", glyph: "📅" },
+    { id: "scheduled", vi: "Đã lên lịch", en: "Scheduled", color: "#ff453a", glyph: "🗓" },
+    { id: "all", vi: "Tất cả", en: "All", color: "#5e6068", glyph: "≡" },
+    { id: "flagged", vi: "Được gắn cờ", en: "Flagged", color: "#ff9f0a", glyph: "⚑" },
+    { id: "completed", vi: "Đã hoàn tất", en: "Completed", color: "#6e7077", glyph: "✓" },
   ];
 
   return (
@@ -191,11 +195,11 @@ export function RemindersApp() {
       {/* Titlebar (Image 3 1:1) */}
       <header class="rem-titlebar" onMouseDown={startDrag}>
         <div class="mac-traffic">
-          <button class="mac-dot close" title="Đóng" onClick={closeWin} />
-          <button class="mac-dot min" title="Thu nhỏ" onClick={minWin} />
+          <button class="mac-dot close" title={tr("Đóng", "Close")} onClick={closeWin} />
+          <button class="mac-dot min" title={tr("Thu nhỏ", "Minimize")} onClick={minWin} />
           <span class="mac-dot max" />
         </div>
-        <span class="rem-titlebar-title">Lời nhắc</span>
+        <span class="rem-titlebar-title">{tr("Lời nhắc", "Reminders")}</span>
         <span style={{ width: "52px" }} />
       </header>
 
@@ -219,14 +223,14 @@ export function RemindersApp() {
                       </span>
                       <span class="rem-smart-count">{countVal()}</span>
                     </div>
-                    <span class="rem-smart-label">{card.label}</span>
+                    <span class="rem-smart-label">{tr(card.vi, card.en)}</span>
                   </button>
                 );
               }}
             </For>
           </div>
 
-          <div class="rem-section-label">Danh sách của tôi</div>
+          <div class="rem-section-label">{tr("Danh sách của tôi", "My Lists")}</div>
           <div class="rem-lists">
             <For each={lists()}>
               {(l) => {
@@ -239,7 +243,9 @@ export function RemindersApp() {
                     <span class="rem-list-icon" style={{ background: l.color }}>
                       ≡
                     </span>
-                    <span style={{ flex: 1, "text-align": "left" }}>{l.name}</span>
+                    <span style={{ flex: 1, "text-align": "left" }}>
+                      {l.id === "default" ? tr("Lời nhắc", "Reminders") : l.name}
+                    </span>
                     <span style={{ color: "rgba(235,235,245,0.5)", "font-size": "12.5px" }}>
                       {cnt()}
                     </span>
@@ -251,7 +257,7 @@ export function RemindersApp() {
 
           <button class="rem-add-list-btn" onClick={addCustomList}>
             <span>⊕</span>
-            <span>Thêm danh sách</span>
+            <span>{tr("Thêm danh sách", "Add List")}</span>
           </button>
         </aside>
 

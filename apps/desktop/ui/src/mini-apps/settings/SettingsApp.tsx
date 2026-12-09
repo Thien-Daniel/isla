@@ -15,6 +15,7 @@ import {
   NotesAppIcon,
   RemindersAppIcon,
 } from "../../notch/AppIcons";
+import { setAppLang, tr, useAppLang } from "../../i18n";
 import "./settings.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -47,6 +48,7 @@ type SettingsTab =
   | "audio"
   | "weather"
   | "apps"
+  | "language"
   | "general";
 
 function GoogleGLogo(props: { size?: number }) {
@@ -89,7 +91,8 @@ function AppleToggle(props: { checked: boolean; onToggle: () => void }) {
 
 const NAV_ITEMS: Array<{
   id: SettingsTab;
-  label: string;
+  vi: string;
+  en: string;
   group: number;
   iconBg: string;
   glyph: string;
@@ -97,15 +100,17 @@ const NAV_ITEMS: Array<{
 }> = [
   {
     id: "notch",
-    label: "Dynamic Island",
+    vi: "Dynamic Island",
+    en: "Dynamic Island",
     group: 1,
     iconBg: "linear-gradient(180deg, #3a3a40, #1e1e22)",
     glyph: "▬",
-    keywords: "notch dynamic island fullscreen media bluetooth privacy",
+    keywords: "notch dynamic island fullscreen media bluetooth privacy welcome",
   },
   {
     id: "huds",
-    label: "HUD & Phím tắt",
+    vi: "HUD & Phím tắt",
+    en: "HUDs & Shortcuts",
     group: 1,
     iconBg: "#ff9f0a",
     glyph: "⌨",
@@ -113,7 +118,8 @@ const NAV_ITEMS: Array<{
   },
   {
     id: "audio",
-    label: "Âm thanh & Màn hình",
+    vi: "Âm thanh & Màn hình",
+    en: "Sound & Display",
     group: 1,
     iconBg: "#0a84ff",
     glyph: "🔊",
@@ -121,7 +127,8 @@ const NAV_ITEMS: Array<{
   },
   {
     id: "weather",
-    label: "Thời tiết & Nguồn",
+    vi: "Thời tiết & Nguồn",
+    en: "Weather & Sources",
     group: 2,
     iconBg: "linear-gradient(180deg, #38bdf8, #0284c7)",
     glyph: "☀",
@@ -129,15 +136,26 @@ const NAV_ITEMS: Array<{
   },
   {
     id: "apps",
-    label: "Ứng dụng nhỏ",
+    vi: "Ứng dụng nhỏ",
+    en: "Mini-Apps",
     group: 2,
     iconBg: "#bf5af2",
     glyph: "⊞",
     keywords: "calculator weather notes reminders calendar mini apps",
   },
   {
+    id: "language",
+    vi: "Ngôn ngữ & Vùng",
+    en: "Language & Region",
+    group: 3,
+    iconBg: "#007aff",
+    glyph: "🌐",
+    keywords: "ngon ngu language vietnamese english tieng viet locale region",
+  },
+  {
     id: "general",
-    label: "Cài đặt chung",
+    vi: "Cài đặt chung",
+    en: "General",
     group: 3,
     iconBg: "#636366",
     glyph: "⚙",
@@ -192,16 +210,22 @@ export function SettingsApp() {
     if (historyIdx() < historyStack().length - 1) setHistoryIdx(historyIdx() + 1);
   }
 
+  const lang = useAppLang();
+
   const pageTitle = createMemo(() => {
-    if (activeTab() === "account") return "Tài khoản Google";
-    return NAV_ITEMS.find((i) => i.id === activeTab())?.label ?? "Cài đặt";
+    if (activeTab() === "account") return tr("Tài khoản Google", "Google Account");
+    const found = NAV_ITEMS.find((i) => i.id === activeTab());
+    return found ? tr(found.vi, found.en) : tr("Cài đặt", "Settings");
   });
 
   const filteredNav = createMemo(() => {
     const q = searchQuery().trim().toLowerCase();
     if (!q) return NAV_ITEMS;
     return NAV_ITEMS.filter(
-      (i) => i.label.toLowerCase().includes(q) || i.keywords.toLowerCase().includes(q)
+      (i) =>
+        i.vi.toLowerCase().includes(q) ||
+        i.en.toLowerCase().includes(q) ||
+        i.keywords.toLowerCase().includes(q)
     );
   });
 
@@ -450,7 +474,7 @@ export function SettingsApp() {
             <span style={{ opacity: 0.55, "font-size": "12px" }}>🔍</span>
             <input
               class="set-search-input"
-              placeholder="Tìm kiếm"
+              placeholder={tr("Tìm kiếm", "Search")}
               value={searchQuery()}
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
             />
@@ -472,10 +496,12 @@ export function SettingsApp() {
           </div>
           <div class="set-account-meta">
             <span class="set-account-name">
-              {authStatus().profile?.display_name ?? "Đăng nhập bằng Google"}
+              {authStatus().profile?.display_name ??
+                tr("Đăng nhập bằng Google", "Sign in with Google")}
             </span>
             <span class="set-account-sub">
-              {authStatus().profile?.email ?? "Đồng bộ Lịch, Ghi chú & Lời nhắc"}
+              {authStatus().profile?.email ??
+                tr("Đồng bộ Lịch, Ghi chú & Lời nhắc", "Sync Calendar, Notes & Reminders")}
             </span>
           </div>
         </button>
@@ -497,7 +523,7 @@ export function SettingsApp() {
                     <span class="set-nav-icon" style={{ background: item.iconBg }}>
                       {item.glyph}
                     </span>
-                    <span>{item.label}</span>
+                    <span>{tr(item.vi, item.en)}</span>
                   </button>
                 </>
               );
@@ -1072,27 +1098,145 @@ export function SettingsApp() {
               </div>
             </Match>
 
-            {/* ==================== 7. GENERAL & QUIT ==================== */}
+            {/* ==================== 7. LANGUAGE & REGION ==================== */}
+            <Match when={activeTab() === "language"}>
+              <div class="set-card">
+                <div class="set-hero-top">
+                  <div class="set-hero-left">
+                    <div class="set-hero-icon" style={{ background: "#007aff" }}>
+                      🌐
+                    </div>
+                    <div class="set-row-meta">
+                      <div class="set-row-title" style={{ "font-size": "14.5px" }}>
+                        {tr("Ngôn ngữ hiển thị của iSla", "iSla Display Language")}
+                      </div>
+                      <div class="set-row-sub">
+                        {tr(
+                          "Áp dụng tức thì cho Dynamic Island, Cài đặt và toàn bộ 5 Mini-Apps mà không cần khởi động lại.",
+                          "Applies instantly across Dynamic Island, Settings, and all 5 Mini-Apps with zero restart."
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="set-row">
+                  <div class="set-row-meta">
+                    <div class="set-row-title">Tiếng Việt (Vietnamese)</div>
+                    <div class="set-row-sub">
+                      {tr("Giao diện tiếng Việt mặc định · Hỗ trợ ngày lễ VN", "Default Vietnamese UI · Vietnamese holidays")}
+                    </div>
+                  </div>
+                  <button
+                    class={`set-pill-btn ${lang() === "vi" ? "is-blue" : ""}`}
+                    onClick={() => setAppLang("vi")}
+                  >
+                    {lang() === "vi" ? tr("Đang dùng", "Active") : tr("Chọn", "Select")}
+                  </button>
+                </div>
+
+                <div class="set-row">
+                  <div class="set-row-meta">
+                    <div class="set-row-title">English (United States)</div>
+                    <div class="set-row-sub">
+                      {tr("Chuyển toàn bộ giao diện sang tiếng Anh", "Switch entire iSla interface to English")}
+                    </div>
+                  </div>
+                  <button
+                    class={`set-pill-btn ${lang() === "en" ? "is-blue" : ""}`}
+                    onClick={() => setAppLang("en")}
+                  >
+                    {lang() === "en" ? tr("Đang dùng", "Active") : tr("Chọn", "Select")}
+                  </button>
+                </div>
+              </div>
+
+              <div class="set-group-title">{tr("Bàn phím hệ thống", "System Keyboard")}</div>
+              <div class="set-card">
+                <div class="set-row">
+                  <div class="set-row-meta">
+                    <div class="set-row-title">
+                      {tr("Chuyển bộ gõ Windows nhanh", "Switch Windows Input Language")}
+                    </div>
+                    <div class="set-row-sub">
+                      {tr(
+                        "Gửi tổ hợp Win + Space và hiện HUD ngôn ngữ trên Dynamic Island",
+                        "Triggers Win + Space and shows the live Language HUD on Dynamic Island"
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    class="set-pill-btn"
+                    onClick={() => {
+                      if (IS_TAURI) void invoke("switch_system_language").catch(() => {});
+                    }}
+                  >
+                    {tr("Chuyển bộ gõ", "Switch Input")}
+                  </button>
+                </div>
+              </div>
+            </Match>
+
+            {/* ==================== 8. GENERAL & QUIT ==================== */}
             <Match when={activeTab() === "general"}>
               <div class="set-card">
                 <div class="set-row">
                   <div class="set-row-meta">
+                    <div class="set-row-title">{tr("Ngôn ngữ giao diện", "App Language")}</div>
+                    <div class="set-row-sub">
+                      {tr("Đồng bộ tức thì mọi cửa sổ iSla", "Syncs instantly across all iSla windows")}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    <button
+                      class={`set-pill-btn ${lang() === "vi" ? "is-blue" : ""}`}
+                      onClick={() => setAppLang("vi")}
+                    >
+                      Tiếng Việt
+                    </button>
+                    <button
+                      class={`set-pill-btn ${lang() === "en" ? "is-blue" : ""}`}
+                      onClick={() => setAppLang("en")}
+                    >
+                      English
+                    </button>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <div class="set-row-meta">
                     <div class="set-row-title">iSla Desktop</div>
-                    <div class="set-row-sub">Phiên bản 0.1.0 · Rust + Tauri v2 + SolidJS · Clean-Room MIT</div>
+                    <div class="set-row-sub">
+                      {tr(
+                        "Phiên bản 0.1.0 · Rust + Tauri v2 + SolidJS · Clean-Room MIT",
+                        "Version 0.1.0 · Rust + Tauri v2 + SolidJS · Clean-Room MIT"
+                      )}
+                    </div>
                   </div>
                   <span style={{ opacity: 0.65, "font-size": "12px" }}>v0.1.0</span>
                 </div>
                 <div class="set-row">
                   <div class="set-row-meta">
-                    <div class="set-row-title">Phím tắt thoát nhanh toàn hệ thống</div>
-                    <div class="set-row-sub">Đóng sạch iSla từ bất kỳ cửa sổ nào trên Windows</div>
+                    <div class="set-row-title">
+                      {tr("Phím tắt thoát nhanh toàn hệ thống", "Global Instant Exit Shortcut")}
+                    </div>
+                    <div class="set-row-sub">
+                      {tr(
+                        "Đóng sạch iSla từ bất kỳ cửa sổ nào trên Windows",
+                        "Cleanly exits iSla from any window on Windows"
+                      )}
+                    </div>
                   </div>
                   <code>Ctrl + Alt + Shift + F11</code>
                 </div>
                 <div class="set-row">
                   <div class="set-row-meta">
-                    <div class="set-row-title">Thoát iSla ngay</div>
-                    <div class="set-row-sub">Đóng Dynamic Island và giải phóng toàn bộ tiến trình nền</div>
+                    <div class="set-row-title">{tr("Thoát iSla ngay", "Quit iSla Now")}</div>
+                    <div class="set-row-sub">
+                      {tr(
+                        "Đóng Dynamic Island và giải phóng toàn bộ tiến trình nền",
+                        "Closes Dynamic Island and all background workers"
+                      )}
+                    </div>
                   </div>
                   <button
                     class="set-pill-btn is-danger"
@@ -1100,7 +1244,7 @@ export function SettingsApp() {
                       if (IS_TAURI) void invoke("quit_isla");
                     }}
                   >
-                    Thoát iSla
+                    {tr("Thoát iSla", "Quit iSla")}
                   </button>
                 </div>
               </div>

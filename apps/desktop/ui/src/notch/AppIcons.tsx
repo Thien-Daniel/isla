@@ -5,6 +5,7 @@
  */
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { useAppLang } from "../i18n";
 import {
   DayPhaseId,
   WeatherConditionKind,
@@ -415,9 +416,11 @@ export function LiveCalendarAppIcon(props: { size?: number }) {
     onCleanup(() => window.clearInterval(t));
   });
 
+  const lang = useAppLang();
   const weekdayLabel = createMemo(() => {
-    const days = ["CN", "Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7"];
-    return days[now().getDay()];
+    const viDays = ["CN", "Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7"];
+    const enDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    return (lang() === "en" ? enDays : viDays)[now().getDay()];
   });
 
   const dayNum = createMemo(() => String(now().getDate()));
