@@ -1,6 +1,7 @@
 import { For, Match, Show, Switch, createMemo, createSignal, onMount } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { CalculatorApp } from "./calculator/CalculatorApp";
 import "./mini-apps.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -39,106 +40,6 @@ function MacTitlebar(props: { title: string }) {
       <span class="mac-win-title">{props.title}</span>
       <span class="mac-titlebar-spacer" />
     </header>
-  );
-}
-
-/* ============================================================================
-   1. macOS Calculator
-   ============================================================================ */
-function CalculatorApp() {
-  const [display, setDisplay] = createSignal("0");
-  const [expr, setExpr] = createSignal("");
-  const [acc, setAcc] = createSignal<number | null>(null);
-  const [pendingOp, setPendingOp] = createSignal<string | null>(null);
-  const [fresh, setFresh] = createSignal(true);
-
-  function inputDigit(d: string) {
-    if (fresh()) {
-      setDisplay(d === "." ? "0." : d);
-      setFresh(false);
-    } else {
-      if (d === "." && display().includes(".")) return;
-      setDisplay(display() === "0" && d !== "." ? d : display() + d);
-    }
-  }
-
-  function compute(a: number, b: number, op: string): number {
-    if (op === "+") return a + b;
-    if (op === "−") return a - b;
-    if (op === "×") return a * b;
-    if (op === "÷") return b === 0 ? 0 : a / b;
-    return b;
-  }
-
-  function chooseOp(op: string) {
-    const cur = parseFloat(display());
-    if (acc() !== null && pendingOp() && !fresh()) {
-      const next = Number(compute(acc()!, cur, pendingOp()!).toPrecision(12));
-      setAcc(next);
-      setDisplay(String(next));
-      setExpr(`${next} ${op}`);
-    } else {
-      setAcc(cur);
-      setExpr(`${cur} ${op}`);
-    }
-    setPendingOp(op);
-    setFresh(true);
-  }
-
-  function equals() {
-    if (acc() === null || !pendingOp()) return;
-    const cur = parseFloat(display());
-    const result = Number(compute(acc()!, cur, pendingOp()!).toPrecision(12));
-    setExpr(`${acc()} ${pendingOp()} ${cur} =`);
-    setDisplay(String(result));
-    setAcc(null);
-    setPendingOp(null);
-    setFresh(true);
-  }
-
-  function clearAll() {
-    setDisplay("0");
-    setExpr("");
-    setAcc(null);
-    setPendingOp(null);
-    setFresh(true);
-  }
-
-  return (
-    <div class="mac-win">
-      <MacTitlebar title="Calculator" />
-      <div class="calc-body">
-        <div class="calc-screen">
-          <div class="calc-expr">{expr()}</div>
-          <div class="calc-val">{display()}</div>
-        </div>
-        <div class="calc-grid">
-          <button class="calc-key fn" onClick={clearAll}>AC</button>
-          <button class="calc-key fn" onClick={() => setDisplay(String(-parseFloat(display())))}>±</button>
-          <button class="calc-key fn" onClick={() => setDisplay(String(parseFloat(display()) / 100))}>%</button>
-          <button class="calc-key op" onClick={() => chooseOp("÷")}>÷</button>
-
-          <button class="calc-key" onClick={() => inputDigit("7")}>7</button>
-          <button class="calc-key" onClick={() => inputDigit("8")}>8</button>
-          <button class="calc-key" onClick={() => inputDigit("9")}>9</button>
-          <button class="calc-key op" onClick={() => chooseOp("×")}>×</button>
-
-          <button class="calc-key" onClick={() => inputDigit("4")}>4</button>
-          <button class="calc-key" onClick={() => inputDigit("5")}>5</button>
-          <button class="calc-key" onClick={() => inputDigit("6")}>6</button>
-          <button class="calc-key op" onClick={() => chooseOp("−")}>−</button>
-
-          <button class="calc-key" onClick={() => inputDigit("1")}>1</button>
-          <button class="calc-key" onClick={() => inputDigit("2")}>2</button>
-          <button class="calc-key" onClick={() => inputDigit("3")}>3</button>
-          <button class="calc-key op" onClick={() => chooseOp("+")}>+</button>
-
-          <button class="calc-key zero" onClick={() => inputDigit("0")}>0</button>
-          <button class="calc-key" onClick={() => inputDigit(".")}>.</button>
-          <button class="calc-key op" onClick={equals}>=</button>
-        </div>
-      </div>
-    </div>
   );
 }
 

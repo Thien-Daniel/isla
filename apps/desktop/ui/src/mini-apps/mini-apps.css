@@ -27,13 +27,14 @@
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
-  cursor: grab;
+  cursor: default;
 }
 
 .mac-traffic {
   display: flex;
   align-items: center;
   gap: 8px;
+  cursor: default;
 }
 
 .mac-dot {
@@ -42,18 +43,23 @@
   border-radius: 6px;
   border: none;
   padding: 0;
-  cursor: pointer;
-  transition: filter 120ms ease, transform 120ms ease;
+  outline: none;
+  cursor: default !important;
+  transition: filter 120ms ease;
 }
 
 .mac-dot:hover {
   filter: brightness(1.12);
-  transform: scale(1.06);
+  cursor: default !important;
 }
 
 .mac-dot.close { background: #ff5f57; }
 .mac-dot.min   { background: #febc2e; }
-.mac-dot.max   { background: #28c840; cursor: default; }
+.mac-dot.max   { background: #28c840; }
+.mac-dot.disabled {
+  background: rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+}
 
 .mac-win-title {
   font-size: 13px;
@@ -64,68 +70,6 @@
 
 .mac-titlebar-spacer {
   width: 52px;
-}
-
-/* ============================================================================
-   1. macOS Calculator
-   ============================================================================ */
-.calc-body {
-  flex: 1;
-  padding: 6px 14px 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.calc-screen {
-  text-align: right;
-  padding: 4px 6px;
-}
-
-.calc-expr {
-  min-height: 18px;
-  font-size: 13px;
-  color: rgba(235, 235, 245, 0.45);
-  font-variant-numeric: tabular-nums;
-}
-
-.calc-val {
-  font-size: 42px;
-  font-weight: 300;
-  line-height: 1.1;
-  color: #ffffff;
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.calc-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 9px;
-}
-
-.calc-key {
-  height: 50px;
-  border-radius: 25px;
-  border: none;
-  font-size: 20px;
-  font-weight: 500;
-  color: #ffffff;
-  background: #333336;
-  cursor: pointer;
-  transition: filter 100ms ease, transform 90ms ease;
-}
-
-.calc-key:hover { filter: brightness(1.18); }
-.calc-key:active { transform: scale(0.94); }
-.calc-key.fn { background: #5c5c5f; font-size: 17px; }
-.calc-key.op { background: #ff9f0a; font-size: 22px; }
-.calc-key.zero {
-  grid-column: span 2;
-  text-align: left;
-  padding-left: 22px;
 }
 
 /* ============================================================================

@@ -17,7 +17,8 @@ use isla_os::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -57,7 +58,7 @@ impl MiniAppId {
 
     fn default_size(self) -> (f64, f64) {
         match self {
-            Self::Calculator => (272.0, 412.0),
+            Self::Calculator => (244.0, 440.0),
             Self::Weather => (430.0, 560.0),
             Self::Reminders => (560.0, 520.0),
             Self::Notes => (740.0, 520.0),
@@ -203,9 +204,11 @@ async fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
     }
 
     let (width, height) = id.default_size();
+    let resizable = !matches!(id, MiniAppId::Calculator);
     WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
         .title(id.title())
         .inner_size(width, height)
+        .resizable(resizable)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -213,6 +216,44 @@ async fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
         .focused(true)
         .build()
         .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+fn resize_mini_window(
+    window: WebviewWindow,
+    width: f64,
+    height: f64,
+    shift_x: f64,
+) -> Result<(), String> {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let current_pos = window.outer_position().ok();
+    let monitor = window.current_monitor().ok().flatten();
+
+    window
+        .set_size(LogicalSize::new(width, height))
+        .map_err(|e| e.to_string())?;
+
+    if let Some(pos) = current_pos {
+        let mut next_x = pos.x + (shift_x * scale).round() as i32;
+        let mut next_y = pos.y;
+        if let Some(mon) = monitor {
+            let mon_pos = mon.position();
+            let mon_size = mon.size();
+            let phys_w = (width * scale).round() as i32;
+            let phys_h = (height * scale).round() as i32;
+            let min_x = mon_pos.x + 8;
+            let max_x = (mon_pos.x + mon_size.width as i32 - phys_w - 8).max(min_x);
+            let min_y = mon_pos.y + 8;
+            let max_y = (mon_pos.y + mon_size.height as i32 - phys_h - 8).max(min_y);
+            next_x = next_x.clamp(min_x, max_x);
+            next_y = next_y.clamp(min_y, max_y);
+        }
+        if next_x != pos.x || next_y != pos.y {
+            let _ = window.set_position(PhysicalPosition::new(next_x, next_y));
+        }
+    }
 
     Ok(())
 }
@@ -436,6 +477,7 @@ pub fn run() {
             set_system_brightness,
             update_notch_bounds,
             open_mini_app,
+            resize_mini_window,
             quit_isla,
         ])
         .run(tauri::generate_context!())

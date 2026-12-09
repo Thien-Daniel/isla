@@ -1,0 +1,959 @@
+/*
+ * iSla Calculator — 1:1 macOS Liquid Glass Design (Basic, Scientific, Programmer, RPN, Convert, History)
+ * 100% Clean-Room MIT
+ */
+
+.calc-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 18px;
+  background: #1f2224;
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+
+.calc-shell button {
+  outline: none;
+}
+
+/* ============================================================================
+   Left History Sidebar (218px, darker graphite surface)
+   ============================================================================ */
+.calc-sidebar {
+  width: 218px;
+  flex-shrink: 0;
+  height: 100%;
+  background: #181a1c;
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.calc-sidebar-drag {
+  height: 48px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  cursor: default;
+}
+
+.calc-history-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.calc-history-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.calc-history-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+
+.calc-history-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  color: rgba(235, 235, 245, 0.35);
+}
+
+.calc-history-item {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-radius: 10px;
+  text-align: right;
+  cursor: default;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  transition: background 120ms ease;
+}
+
+.calc-history-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.calc-history-expr {
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.25;
+  color: rgba(235, 235, 245, 0.52);
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.calc-history-res {
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #f5f5f7;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.calc-sidebar-footer {
+  padding: 6px 14px 10px;
+  display: flex;
+  justify-content: flex-end;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.calc-sidebar:hover .calc-sidebar-footer {
+  opacity: 1;
+}
+
+.calc-clear-history-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(235, 235, 245, 0.72);
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: default;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.calc-clear-history-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+/* ============================================================================
+   Main Right Pane (Toolbar + Display + Keypad)
+   ============================================================================ */
+.calc-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* Top Toolbar (48px) */
+.calc-toolbar {
+  position: relative;
+  height: 48px;
+  flex-shrink: 0;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  cursor: default;
+}
+
+/* Traffic lights strictly default cursor to prevent arrow/hand flicker */
+.calc-traffic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 2px;
+  cursor: default !important;
+  z-index: 2;
+}
+
+.calc-traffic .mac-dot {
+  cursor: default !important;
+}
+
+/* Liquid Glass Circular Toolbar Buttons (Sidebar Toggle & Mode Menu) */
+.calc-glass-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.055);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0.5px rgba(0, 0, 0, 0.22);
+  color: rgba(255, 255, 255, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: default;
+  transition: background 120ms ease, border-color 120ms ease, transform 90ms ease;
+}
+
+.calc-glass-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.calc-glass-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.calc-glass-icon-btn.is-active {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.calc-sidebar-btn {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.calc-sidebar-btn:active {
+  transform: translateX(-50%) scale(0.94);
+}
+
+.calc-shell.is-wide .calc-sidebar-btn {
+  left: 96px;
+  transform: none;
+}
+
+.calc-shell.is-wide .calc-sidebar-btn:active {
+  transform: scale(0.94);
+}
+
+.calc-shell.is-wide.has-sidebar .calc-sidebar-btn {
+  left: 72px;
+}
+
+.calc-mode-btn {
+  margin-left: auto;
+  position: relative;
+  z-index: 2;
+}
+
+/* ============================================================================
+   Liquid Glass Mode Popover Menu (Image 1 1:1)
+   ============================================================================ */
+.calc-popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: transparent;
+}
+
+.calc-mode-menu {
+  position: absolute;
+  top: 50px;
+  right: 12px;
+  width: 214px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(30, 32, 35, 0.86);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: calcMenuPop 130ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: top right;
+}
+
+@keyframes calcMenuPop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.calc-menu-item {
+  width: 100%;
+  height: 29px;
+  padding: 0 10px 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #f5f5f7;
+  font-size: 13px;
+  font-weight: 450;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+  transition: background 90ms ease;
+}
+
+.calc-menu-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.calc-menu-item:disabled {
+  color: rgba(235, 235, 245, 0.34);
+  pointer-events: none;
+}
+
+.calc-menu-check {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.calc-menu-label {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.calc-menu-shortcut {
+  font-size: 12px;
+  color: rgba(235, 235, 245, 0.42);
+  font-variant-numeric: tabular-nums;
+}
+
+.calc-menu-divider {
+  height: 1px;
+  margin: 5px 8px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* ============================================================================
+   Standard / Scientific / RPN Display Area (Image 2)
+   ============================================================================ */
+.calc-display {
+  flex: 1;
+  min-height: 92px;
+  padding: 4px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-end;
+  position: relative;
+  overflow: hidden;
+}
+
+.calc-rad-badge {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(235, 235, 245, 0.55);
+  letter-spacing: 0.01em;
+}
+
+.calc-rpn-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-bottom: 2px;
+}
+
+.calc-rpn-row {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: rgba(235, 235, 245, 0.44);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calc-expr-line {
+  width: 100%;
+  min-height: 19px;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.3;
+  color: rgba(235, 235, 245, 0.48);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 2px;
+}
+
+.calc-main-val {
+  width: 100%;
+  text-align: right;
+  font-size: 44px;
+  font-weight: 300;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: #f2f2f7;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: font-size 100ms ease;
+}
+
+.calc-main-val.size-md {
+  font-size: 34px;
+}
+
+.calc-main-val.size-sm {
+  font-size: 26px;
+}
+
+.calc-main-val.size-xs {
+  font-size: 20px;
+}
+
+/* ============================================================================
+   Unit Converter Display Area (Images 3 & 4 — 1:1)
+   ============================================================================ */
+.calc-convert-area {
+  flex: 1;
+  min-height: 118px;
+  padding: 2px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+}
+
+.calc-convert-cat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+}
+
+.calc-cat-btn {
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 6px;
+  color: rgba(235, 235, 245, 0.72);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: default;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.calc-cat-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.calc-convert-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 2px 0;
+  border-radius: 8px;
+  cursor: default;
+}
+
+.calc-convert-num {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 32px;
+  font-weight: 300;
+  line-height: 1.1;
+  color: rgba(245, 245, 247, 0.78);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calc-convert-line.is-active .calc-convert-num {
+  color: #ffffff;
+  font-weight: 350;
+}
+
+.calc-convert-num.size-sm {
+  font-size: 24px;
+}
+
+.calc-convert-num.size-xs {
+  font-size: 18px;
+}
+
+.calc-unit-pill {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 9px 0 10px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.075);
+  color: rgba(245, 245, 247, 0.9);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: default;
+  transition: background 100ms ease;
+}
+
+.calc-unit-pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.calc-convert-mid {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 1px 0;
+}
+
+.calc-swap-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(245, 245, 247, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: default;
+  transition: background 100ms ease, transform 90ms ease;
+}
+
+.calc-swap-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.calc-swap-btn:active {
+  transform: scale(0.92);
+}
+
+.calc-convert-hr {
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.11);
+}
+
+/* Floating picker dropdown for category / unit selection */
+.calc-picker-menu {
+  position: absolute;
+  top: 26px;
+  left: 12px;
+  min-width: 168px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 13px;
+  background: rgba(30, 32, 35, 0.92);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.56);
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.calc-picker-menu.align-right {
+  left: auto;
+  right: 12px;
+}
+
+.calc-picker-menu::-webkit-scrollbar {
+  width: 4px;
+}
+
+.calc-picker-menu::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+}
+
+.calc-picker-item {
+  width: 100%;
+  min-height: 27px;
+  padding: 3px 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #f5f5f7;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: default;
+}
+
+.calc-picker-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.calc-picker-item.is-selected {
+  background: rgba(255, 159, 10, 0.22);
+  color: #ffb340;
+}
+
+.calc-picker-sub {
+  font-size: 11.5px;
+  color: rgba(235, 235, 245, 0.48);
+}
+
+/* ============================================================================
+   Circular Liquid Glass Keypad Grid (4x5 Basic, 10x5 Scientific)
+   ============================================================================ */
+.calc-pad-wrap {
+  padding: 0 14px 14px;
+  flex-shrink: 0;
+}
+
+.calc-keypad {
+  display: grid;
+  gap: 8px;
+}
+
+.calc-keypad.cols-4 {
+  grid-template-columns: repeat(4, 48px);
+}
+
+.calc-keypad.cols-10 {
+  grid-template-columns: repeat(10, 48px);
+}
+
+.calc-key {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, #414346 0%, #37393c 100%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0.5px rgba(0, 0, 0, 0.22);
+  color: #f5f5f7;
+  font-size: 21px;
+  font-weight: 400;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: filter 90ms ease, transform 80ms ease, background 120ms ease, color 120ms ease;
+}
+
+.calc-key:hover {
+  filter: brightness(1.14);
+}
+
+.calc-key:active {
+  transform: scale(0.93);
+  filter: brightness(1.24);
+}
+
+/* Top Utility Row (Backspace, AC, %) */
+.calc-key.is-fn {
+  background: linear-gradient(180deg, #6e7174 0%, #606366 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0.5px rgba(0, 0, 0, 0.16);
+  font-size: 18px;
+  font-weight: 450;
+}
+
+/* Darker Charcoal Scientific Keys (Cols 1-6) */
+.calc-key.is-sci {
+  background: linear-gradient(180deg, #2e3033 0%, #26282b 100%);
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0.5px rgba(0, 0, 0, 0.25);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.calc-key.is-sci.is-toggled {
+  background: linear-gradient(180deg, #5d6064 0%, #505357 100%);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+
+.calc-key.is-sci.has-mem {
+  border-color: rgba(255, 179, 64, 0.45);
+}
+
+/* Vibrant Apple Orange Operator Keys */
+.calc-key.is-op {
+  background: linear-gradient(180deg, #ff9f0a 0%, #f58d00 100%);
+  border-color: rgba(255, 218, 145, 0.48);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 236, 190, 0.48),
+    inset 0 -1px 0.5px rgba(175, 85, 0, 0.22);
+  color: #ffffff;
+  font-size: 25px;
+  font-weight: 400;
+}
+
+.calc-key.is-op.is-op-active {
+  background: #ffffff;
+  color: #ff9500;
+  border-color: #ffffff;
+}
+
+.calc-key.is-enter {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.calc-key sup {
+  font-size: 0.62em;
+  line-height: 0;
+  position: relative;
+  top: -0.45em;
+}
+
+.calc-key sub {
+  font-size: 0.62em;
+  line-height: 0;
+  position: relative;
+  bottom: -0.22em;
+}
+
+.calc-key .is-italic {
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 16px;
+}
+
+/* ============================================================================
+   Programmer Mode (64-bit BigInt, HEX/DEC/OCT/BIN + Bit Strip)
+   ============================================================================ */
+.prog-display {
+  padding: 2px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.prog-main-val {
+  text-align: right;
+  font-size: 32px;
+  font-weight: 350;
+  line-height: 1.1;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prog-base-rows {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px 10px;
+}
+
+.prog-base-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: default;
+  text-align: left;
+}
+
+.prog-base-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.prog-base-row.is-active {
+  background: rgba(255, 159, 10, 0.16);
+  border-color: rgba(255, 159, 10, 0.42);
+}
+
+.prog-base-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: rgba(235, 235, 245, 0.55);
+  width: 28px;
+  flex-shrink: 0;
+}
+
+.prog-base-row.is-active .prog-base-tag {
+  color: #ffb340;
+}
+
+.prog-base-val {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 12px;
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  color: rgba(245, 245, 247, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prog-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.prog-word-pills {
+  display: flex;
+  gap: 4px;
+}
+
+.prog-pill {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(235, 235, 245, 0.7);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: default;
+}
+
+.prog-pill.is-active {
+  background: rgba(255, 159, 10, 0.24);
+  border-color: rgba(255, 159, 10, 0.5);
+  color: #ffb340;
+}
+
+.prog-bits-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  justify-content: space-between;
+}
+
+.prog-nibble {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.prog-nibble-bits {
+  display: flex;
+  gap: 2px;
+}
+
+.prog-bit-btn {
+  width: 14px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(235, 235, 245, 0.45);
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  font-size: 11.5px;
+  padding: 0;
+  cursor: default;
+}
+
+.prog-bit-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.prog-bit-btn.is-one {
+  color: #ffb340;
+  font-weight: 700;
+}
+
+.prog-nibble-idx {
+  font-size: 9px;
+  color: rgba(235, 235, 245, 0.3);
+}
+
+.prog-keypad {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 7px;
+  padding: 0 14px 14px;
+}
+
+.prog-key {
+  height: 40px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, #3c3e41 0%, #333538 100%);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.16);
+  color: #f5f5f7;
+  font-size: 15px;
+  font-weight: 450;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: default;
+  transition: filter 90ms ease, transform 80ms ease;
+}
+
+.prog-key:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+
+.prog-key:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.prog-key:disabled {
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.prog-key.is-bit {
+  background: linear-gradient(180deg, #2d2f32 0%, #25272a 100%);
+  font-size: 12.5px;
+}
+
+.prog-key.is-fn {
+  background: linear-gradient(180deg, #6d7073 0%, #606366 100%);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+.prog-key.is-op {
+  background: linear-gradient(180deg, #ff9f0a 0%, #f58d00 100%);
+  border-color: rgba(255, 218, 145, 0.48);
+  font-size: 19px;
+}
