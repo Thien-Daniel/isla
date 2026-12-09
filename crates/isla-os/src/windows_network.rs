@@ -101,3 +101,22 @@ pub fn open_windows_settings(target: &str) -> Result<(), OsBridgeError> {
     }
     Ok(())
 }
+
+/// Opens a validated `https://` URL using Win32 `ShellExecuteW` directly (never spawning `cmd.exe`
+/// or `rundll32`). Rejects control chars, whitespace, and quotes to prevent argument injection.
+pub fn open_https_url(url: &str) -> Result<(), OsBridgeError> {
+    if !url.starts_with("https://")
+        || url.len() > 2048
+        || url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"' || c == '\'')
+    {
+        return Err(OsBridgeError::MediaCommandFailed(
+            "URL không hợp lệ hoặc không an toàn.".to_string(),
+        ));
+    }
+    unsafe {
+        let op = HSTRING::from("open");
+        let file = HSTRING::from(url);
+        ShellExecuteW(None, &op, &file, None, None, SW_SHOWNORMAL);
+    }
+    Ok(())
+}

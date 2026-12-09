@@ -15,7 +15,7 @@ use isla_auth::{
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
     apply_mini_app_icon_hwnd, bring_mini_app_to_front, configure_mini_app_hwnd,
-    configure_notch_overlay_hwnd, inspect_clipboard_preview, open_windows_settings,
+    configure_notch_overlay_hwnd, inspect_clipboard_preview, open_https_url, open_windows_settings,
     perform_meeting_action, poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence,
     send_media_command, set_lcd_brightness, set_master_mute, set_master_volume,
     set_window_bounds_atomic, switch_input_language, tick_overlay_cursor, toggle_capslock,
@@ -668,17 +668,26 @@ fn set_weather_api_keys(
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") {
+    const ALLOWED_HOSTS: &[&str] = &[
+        "console.cloud.google.com",
+        "accounts.google.com",
+        "github.com",
+        "open-meteo.com",
+        "wttr.in",
+        "openweathermap.org",
+        "weatherapi.com",
+    ];
+    let Some(rest) = url.strip_prefix("https://") else {
         return Err("Chỉ cho phép mở liên kết https:// an toàn.".to_string());
+    };
+    let host = rest.split('/').next().unwrap_or("").to_ascii_lowercase();
+    let allowed = ALLOWED_HOSTS
+        .iter()
+        .any(|h| host == *h || host.ends_with(&format!(".{h}")));
+    if !allowed {
+        return Err("Tên miền không nằm trong danh sách tin cậy của iSla.".to_string());
     }
-    #[cfg(windows)]
-    {
-        std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", &url])
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    open_https_url(&url).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

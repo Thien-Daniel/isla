@@ -343,7 +343,27 @@ export function SettingsApp() {
       const next = await invoke<GoogleAuthStatus>("sign_out_google");
       setAuthStatus(next);
       setLastSyncInfo("");
-      setAuthMsg({ kind: "ok", text: "Đã đăng xuất và xóa token khỏi Windows Credential Manager." });
+      // Purge synced Google Calendar events & Google Tasks from local cache on sign-out
+      try {
+        const rawCal = localStorage.getItem("isla.calendar.events.v2");
+        if (rawCal) {
+          const filtered = (JSON.parse(rawCal) as Array<{ id: string }>).filter(
+            (e) => !e.id.startsWith("gcal-")
+          );
+          localStorage.setItem("isla.calendar.events.v2", JSON.stringify(filtered));
+        }
+        const rawRem = localStorage.getItem("isla.reminders.items.v2");
+        if (rawRem) {
+          const filtered = (JSON.parse(rawRem) as Array<{ id: string }>).filter(
+            (t) => !t.id.startsWith("gtask-")
+          );
+          localStorage.setItem("isla.reminders.items.v2", JSON.stringify(filtered));
+        }
+      } catch {}
+      setAuthMsg({
+        kind: "ok",
+        text: "Đã thu hồi quyền trên Google, xóa token khỏi Credential Manager và dọn dữ liệu đồng bộ cục bộ.",
+      });
     } catch (err) {
       setAuthMsg({ kind: "err", text: String(err) });
     }

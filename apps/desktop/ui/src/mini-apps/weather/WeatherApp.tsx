@@ -167,9 +167,39 @@ function WindCompassSvg(props: { speed: number; unit: string; deg: number }) {
   );
 }
 
+// Deterministic multi-depth raindrop particles (Apple Weather-style subtle falling streaks)
+const RAIN_DROPS = Array.from({ length: 28 }, (_, i) => {
+  const depth = i % 3; // 0 = far, 1 = mid, 2 = near
+  const leftPct = ((i * 37 + 11) % 94) + 3;
+  const heightPx = depth === 0 ? 15 + (i % 5) * 2 : depth === 1 ? 22 + (i % 6) * 2 : 28 + (i % 5) * 3;
+  const widthPx = depth === 2 ? 1.4 : 1;
+  const durSec = depth === 0 ? 1.45 + (i % 4) * 0.14 : depth === 1 ? 1.05 + (i % 4) * 0.11 : 0.78 + (i % 3) * 0.09;
+  const delaySec = -((i * 0.29) % 1.8);
+  const opacity = depth === 0 ? 0.17 : depth === 1 ? 0.28 : 0.42;
+  return { depth, leftPct, heightPx, widthPx, durSec, delaySec, opacity };
+});
+
 function MoonDiscSvg(props: { ratio: number }) {
-  // Visual moon illumination disc
-  const lit = () => Math.max(0.05, Math.min(1, (1 - Math.cos(props.ratio * Math.PI * 2)) / 2));
+  // Accurate phase rendering: ratio 0/1 = New Moon (0% lit), 0.5 = Full Moon (100% lit)
+  const lit = () => (1 - Math.cos(props.ratio * Math.PI * 2)) / 2;
+  const isWaxing = () => props.ratio < 0.5;
+  // Build accurate illuminated terminator path inside circle (cx=40, cy=40, r=34)
+  const litPath = () => {
+    const f = lit();
+    if (f <= 0.025) return ""; // New Moon: dark disc with subtle rim only
+    if (f >= 0.975) {
+      return "M 40 6 A 34 34 0 1 1 39.99 6 Z";
+    }
+    const r = 34;
+    // rx of the terminator ellipse shrinks from r -> 0 (quarter) -> r (full)
+    const rx = Math.abs(Math.cos(props.ratio * Math.PI * 2)) * r;
+    const waxing = isWaxing();
+    // Outer limb arc: right side for waxing, left side for waning
+    const outerSweep = waxing ? 1 : 0;
+    // Inner terminator sweep depends on crescent (f < 0.5) vs gibbous (f > 0.5)
+    const innerSweep = waxing ? (f < 0.5 ? 0 : 1) : f < 0.5 ? 1 : 0;
+    return `M 40 ${40 - r} A ${r} ${r} 0 0 ${outerSweep} 40 ${40 + r} A ${rx.toFixed(2)} ${r} 0 0 ${innerSweep} 40 ${40 - r} Z`;
+  };
   return (
     <svg width="80" height="80" viewBox="0 0 80 80" fill="none">
       <defs>
@@ -182,12 +212,18 @@ function MoonDiscSvg(props: { ratio: number }) {
           <circle cx="40" cy="40" r="34" />
         </clipPath>
       </defs>
-      <circle cx="40" cy="40" r="34" fill="rgba(15, 23, 42, 0.55)" stroke="rgba(255,255,255,0.18)" />
+      <circle cx="40" cy="40" r="34" fill="rgba(12, 20, 36, 0.72)" stroke="rgba(255,255,255,0.2)" stroke-width="1" />
       <g clip-path="url(#islaMoonClip)">
-        <circle cx={40 + (0.5 - lit()) * 42} cy="40" r="34" fill="url(#islaMoonGrad)" opacity="0.94" />
-        <circle cx="30" cy="30" r="5" fill="rgba(100,116,139,0.22)" />
-        <circle cx="48" cy="48" r="7" fill="rgba(100,116,139,0.18)" />
-        <circle cx="45" cy="26" r="3.5" fill="rgba(100,116,139,0.2)" />
+        {/* Faint earthshine craters visible even on New Moon */}
+        <circle cx="30" cy="30" r="5" fill="rgba(148,163,184,0.12)" />
+        <circle cx="48" cy="48" r="7" fill="rgba(148,163,184,0.1)" />
+        <circle cx="45" cy="26" r="3.5" fill="rgba(148,163,184,0.11)" />
+        <Show when={litPath().length > 0}>
+          <path d={litPath()} fill="url(#islaMoonGrad)" opacity="0.95" />
+          <circle cx="30" cy="30" r="5" fill="rgba(100,116,139,0.2)" />
+          <circle cx="48" cy="48" r="7" fill="rgba(100,116,139,0.16)" />
+          <circle cx="45" cy="26" r="3.5" fill="rgba(100,116,139,0.18)" />
+        </Show>
       </g>
     </svg>
   );
@@ -454,7 +490,27 @@ export function WeatherApp() {
               activeWeather()?.condition === "rain" || activeWeather()?.condition === "thunder"
             }
           >
-            <div class="wx-rain-layer" />
+            <div class="wx-rain-stage">
+              <div class="wx-rain-mist" />
+              <For each={RAIN_DROPS}>
+                {(d) => (
+                  <span
+                    class={`wx-drop ${d.depth === 0 ? "is-far" : ""}`}
+                    style={{
+                      left: `${d.leftPct}%`,
+                      width: `${d.widthPx}px`,
+                      height: `${d.heightPx}px`,
+                      "--drop-dur": `${d.durSec.toFixed(2)}s`,
+                      "--drop-delay": `${d.delaySec.toFixed(2)}s`,
+                      "--drop-op": String(d.opacity),
+                    }}
+                  />
+                )}
+              </For>
+              <Show when={activeWeather()?.condition === "thunder"}>
+                <div class="wx-thunder-glow" />
+              </Show>
+            </div>
           </Show>
         </div>
 

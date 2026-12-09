@@ -272,10 +272,14 @@
   background: linear-gradient(180deg, #3c5470 0%, #57718c 50%, #7c95ad 100%);
 }
 .cond-rain {
-  background: linear-gradient(180deg, #1f2b3d 0%, #2d3e54 50%, #445a73 100%) !important;
+  background: linear-gradient(180deg, #27384d 0%, #364b63 48%, #4b647d 100%) !important;
+}
+.cond-rain.theme-night,
+.cond-rain.theme-dusk {
+  background: linear-gradient(180deg, #121a28 0%, #1c283b 52%, #28384f 100%) !important;
 }
 .cond-thunder {
-  background: linear-gradient(180deg, #121724 0%, #1d2538 52%, #2c3750 100%) !important;
+  background: linear-gradient(180deg, #131926 0%, #1e283b 52%, #2d3b54 100%) !important;
 }
 .cond-fog {
   background: linear-gradient(180deg, #4b5d70 0%, #687b8e 55%, #8a9bad 100%) !important;
@@ -352,22 +356,72 @@
   opacity: 0.9;
 }
 
-.wx-rain-layer {
+/* Organic Apple Weather-style multi-depth falling rain streaks + soft mist */
+.wx-rain-stage {
   position: absolute;
-  inset: -40px 0 0;
-  background-image: repeating-linear-gradient(
-    102deg,
-    transparent 0px,
-    transparent 22px,
-    rgba(215, 232, 255, 0.16) 22px,
-    rgba(215, 232, 255, 0.16) 23.5px
-  );
-  animation: wxRainFall 0.85s linear infinite;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.85) 84%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.85) 84%, transparent 100%);
 }
 
-@keyframes wxRainFall {
-  from { transform: translateY(-28px); }
-  to { transform: translateY(28px); }
+.wx-rain-mist {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 70% 34% at 50% 0%, rgba(205, 224, 245, 0.16) 0%, transparent 72%),
+    linear-gradient(180deg, rgba(16, 28, 44, 0.22) 0%, transparent 32%, rgba(16, 28, 44, 0.18) 100%);
+}
+
+.wx-drop {
+  position: absolute;
+  top: -48px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(220, 236, 255, 0) 0%,
+    rgba(220, 236, 255, 0.32) 60%,
+    rgba(255, 255, 255, 0.78) 100%
+  );
+  will-change: transform, opacity;
+  animation: wxDropFall var(--drop-dur, 1.15s) linear var(--drop-delay, 0s) infinite;
+}
+
+.wx-drop.is-far {
+  filter: blur(0.6px);
+}
+
+@keyframes wxDropFall {
+  0% {
+    transform: translate3d(0, -40px, 0) rotate(7deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--drop-op, 0.35);
+  }
+  88% {
+    opacity: var(--drop-op, 0.35);
+  }
+  100% {
+    transform: translate3d(-44px, 660px, 0) rotate(7deg);
+    opacity: 0;
+  }
+}
+
+.wx-thunder-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 65% 45% at 55% 18%, rgba(210, 230, 255, 0.28), transparent 72%);
+  opacity: 0;
+  animation: wxThunderFlash 9s ease-in-out infinite;
+}
+
+@keyframes wxThunderFlash {
+  0%, 91%, 94%, 100% { opacity: 0; }
+  92% { opacity: 0.75; }
+  93% { opacity: 0.15; }
+  93.5% { opacity: 0.45; }
 }
 
 .wx-topbar {
@@ -603,9 +657,12 @@
 }
 
 .wx-hour-time {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.84);
+  white-space: nowrap;
+  line-height: 14px;
+  height: 14px;
 }
 
 .wx-hour-val {

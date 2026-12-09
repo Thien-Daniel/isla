@@ -479,9 +479,21 @@ async function fetchFromWttr(city: SavedCity): Promise<WeatherData> {
   const days = j.weather ?? [];
   const today = days[0] ?? {};
 
-  const now = new Date();
-  const localHourFloat = now.getHours() + now.getMinutes() / 60;
-  const localTimeStr = now.toTimeString().slice(0, 5);
+  // Estimate city's true local time from longitude (with exact country offset for common zones)
+  const utcNowMs = Date.now();
+  const approxOffsetHrs =
+    city.country === "VN"
+      ? 7
+      : city.country === "JP"
+        ? 9
+        : city.country === "GB"
+          ? 0
+          : Math.round(city.lon / 15);
+  const cityLocalDate = new Date(utcNowMs + approxOffsetHrs * 3_600_000);
+  const localHourFloat = cityLocalDate.getUTCHours() + cityLocalDate.getUTCMinutes() / 60;
+  const localTimeStr = `${String(cityLocalDate.getUTCHours()).padStart(2, "0")}:${String(
+    cityLocalDate.getUTCMinutes()
+  ).padStart(2, "0")}`;
   const phase = resolveDayPhase(localHourFloat, 6, 18);
   const descEn = cur.weatherDesc?.[0]?.value ?? "Clear";
   const kind = mapTextToKind(descEn);

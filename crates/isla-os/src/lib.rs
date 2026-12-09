@@ -279,6 +279,18 @@ pub fn open_windows_settings(target: &str) -> Result<(), OsBridgeError> {
     }
 }
 
+pub fn open_https_url(url: &str) -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_network::open_https_url(url)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        Err(OsBridgeError::UnsupportedPlatform("open https url"))
+    }
+}
+
 pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapshot> {
     #[cfg(windows)]
     {
