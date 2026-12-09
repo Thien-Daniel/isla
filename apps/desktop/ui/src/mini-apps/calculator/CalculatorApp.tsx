@@ -265,7 +265,18 @@ export function CalculatorApp() {
     } catch {}
   });
 
-  // Smoothly orchestrate sidebar slide open/close with transparent Tauri window space
+  let lastSentSizeKey = "";
+
+  function requestWindowSize(w: number, h: number): Promise<void> {
+    const key = `${w}x${h}`;
+    if (!IS_TAURI || key === lastSentSizeKey) return Promise.resolve();
+    lastSentSizeKey = key;
+    return invoke("resize_mini_window", { width: w, height: h, shiftX: 0 })
+      .then(() => {})
+      .catch(() => {});
+  }
+
+  // Zero-flicker sidebar glide: anchor left edge (shiftX = 0) so WebView2's (0,0) frame never jumps!
   function toggleSidebar(next?: boolean) {
     const target = next ?? !sidebarOpen();
     if (target === sidebarOpen()) return;
@@ -273,25 +284,21 @@ export function CalculatorApp() {
     setSidebarOpen(target);
 
     if (target) {
-      // 1) Allocate transparent space to the left immediately (keypad stays stationary)
+      // 1) Allocate invisible transparent runway on the RIGHT (0px movement of left edge -> zero flash!)
+      const [w, h] = computeWindowSize(mode(), true, convertMode() && mode() !== "programmer");
       setWindowHasSidebarSpace(true);
-      // 2) Next frame, glide the sidebar panel smoothly open (0 -> 218px)
-      requestAnimationFrame(() => {
+      void requestWindowSize(w, h).finally(() => {
         requestAnimationFrame(() => setSidebarVisualOpen(true));
       });
     } else {
-      // 1) Glide the sidebar panel smoothly shut (218px -> 0) inside the existing window
+      // 1) Smoothly glide sidebar shut (218px -> 0) inside the already-sized transparent window
       setSidebarVisualOpen(false);
-      // 2) After CSS transition completes, reclaim window space cleanly
+      // 2) Once closed at (0, 0), trim invisible right runway with zero movement -> zero flash!
       sidebarCloseTimer = window.setTimeout(() => {
         setWindowHasSidebarSpace(false);
-      }, 245);
+      }, 235);
     }
   }
-
-  // Dynamic Tauri window resizing with smooth sidebar anchor shift
-  let prevWinSidebar = windowHasSidebarSpace();
-  let didMountResize = false;
 
   function computeWindowSize(m: CalcMode, sb: boolean, conv: boolean): [number, number] {
     const sidebarW = sb ? 218 : 0;
@@ -308,13 +315,7 @@ export function CalculatorApp() {
     const sb = windowHasSidebarSpace();
     const conv = convertMode() && m !== "programmer";
     const [w, h] = computeWindowSize(m, sb, conv);
-    const shiftX = didMountResize ? (sb !== prevWinSidebar ? (sb ? -218 : 218) : 0) : 0;
-    prevWinSidebar = sb;
-    didMountResize = true;
-
-    if (IS_TAURI) {
-      void invoke("resize_mini_window", { width: w, height: h, shiftX }).catch(() => {});
-    }
+    void requestWindowSize(w, h);
   });
 
   function pushHistory(expr: string, rawValue: number) {
@@ -1076,10 +1077,18 @@ export function CalculatorApp() {
       >
         <TrafficLights />
 
-        {/* Left History Sidebar (Smooth macOS left-glide panel) */}
+        {/* Left History Sidebar (Smooth flicker-free panel with top-right collapse button) */}
         <aside class={`calc-sidebar ${sidebarVisualOpen() ? "is-open" : ""}`}>
           <div class="calc-sidebar-inner">
-            <div class="calc-sidebar-drag" onMouseDown={startDrag} />
+            <div class="calc-sidebar-drag" onMouseDown={startDrag}>
+              <button
+                class="calc-glass-icon-btn is-active"
+                title="Thu gọn lịch sử (Ctrl+H)"
+                onClick={() => toggleSidebar(false)}
+              >
+                <SidebarToggleIcon />
+              </button>
+            </div>
             <div class="calc-history-list">
               <Show
                 when={history().length > 0}
@@ -1118,15 +1127,17 @@ export function CalculatorApp() {
 
         {/* Right Main Calculator Pane */}
         <div class="calc-main">
-          {/* Top Toolbar (Sidebar Toggle + Mode Button) */}
+          {/* Top Toolbar (Sidebar Open button ONLY when sidebar is closed + Mode Button) */}
           <header class="calc-toolbar" onMouseDown={startDrag}>
-            <button
-              class={`calc-glass-icon-btn calc-sidebar-btn ${sidebarOpen() ? "is-active" : ""}`}
-              title="Lịch sử (Ctrl+H)"
-              onClick={() => toggleSidebar()}
-            >
-              <SidebarToggleIcon />
-            </button>
+            <Show when={!sidebarOpen()}>
+              <button
+                class="calc-glass-icon-btn calc-sidebar-btn"
+                title="Mở lịch sử (Ctrl+H)"
+                onClick={() => toggleSidebar(true)}
+              >
+                <SidebarToggleIcon />
+              </button>
+            </Show>
 
           <button
             class={`calc-glass-icon-btn calc-mode-btn ${menuOpen() ? "is-active" : ""}`}

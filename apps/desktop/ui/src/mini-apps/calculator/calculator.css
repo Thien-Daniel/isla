@@ -7,7 +7,7 @@
   width: 100%;
   height: 100%;
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   background: transparent;
   outline: none;
 }
@@ -62,10 +62,11 @@
   flex-direction: column;
   position: relative;
   overflow: hidden;
+  will-change: width, opacity;
   transition:
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms ease,
-    border-right-color 200ms ease;
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    border-right-color 180ms ease;
 }
 
 .calc-sidebar.is-open {
@@ -79,8 +80,8 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  transform: translateX(-14px);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translateX(-10px);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .calc-sidebar.is-open .calc-sidebar-inner {
@@ -92,7 +93,8 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  padding: 0 16px;
+  justify-content: flex-end;
+  padding: 0 12px 0 76px;
   cursor: default;
 }
 

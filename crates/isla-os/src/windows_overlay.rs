@@ -165,6 +165,26 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
     }
 }
 
+/// Atomically updates a window's position and physical pixel size in a single Win32 `SetWindowPos`
+/// call (preventing the 2-step resize-then-move flash on frameless transparent WebView2 windows).
+pub fn set_window_bounds_atomic(raw_hwnd: isize, x: i32, y: i32, width: i32, height: i32) {
+    if raw_hwnd == 0 {
+        return;
+    }
+    let hwnd = HWND(raw_hwnd as *mut c_void);
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            x,
+            y,
+            width.max(1),
+            height.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
 pub fn tick_overlay_cursor(
     raw_hwnd: isize,
     bounds: NotchHitBounds,

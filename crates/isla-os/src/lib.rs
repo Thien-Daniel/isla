@@ -486,6 +486,17 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
     }
 }
 
+pub fn set_window_bounds_atomic(raw_hwnd: isize, x: i32, y: i32, width: i32, height: i32) {
+    #[cfg(windows)]
+    {
+        windows_overlay::set_window_bounds_atomic(raw_hwnd, x, y, width, height);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (raw_hwnd, x, y, width, height);
+    }
+}
+
 pub fn tick_overlay_cursor(
     raw_hwnd: isize,
     bounds: NotchHitBounds,

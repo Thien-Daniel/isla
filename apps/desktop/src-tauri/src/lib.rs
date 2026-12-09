@@ -15,9 +15,9 @@ use isla_os::{
     configure_notch_overlay_hwnd, inspect_clipboard_preview, open_windows_settings,
     perform_meeting_action, poll_audio_and_brightness, poll_live_os_state,
     read_clipboard_sequence, send_media_command, set_lcd_brightness, set_master_mute,
-    set_master_volume, switch_input_language, tick_overlay_cursor, toggle_capslock,
-    KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand, MeetingAction, NotchHitBounds,
-    SystemHudEvent,
+    set_master_volume, set_window_bounds_atomic, switch_input_language, tick_overlay_cursor,
+    toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand, MeetingAction,
+    NotchHitBounds, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -232,12 +232,10 @@ fn resize_mini_window(
     shift_x: f64,
 ) -> Result<(), String> {
     let scale = window.scale_factor().unwrap_or(1.0);
+    let phys_w = (width * scale).round() as i32;
+    let phys_h = (height * scale).round() as i32;
     let current_pos = window.outer_position().ok();
     let monitor = window.current_monitor().ok().flatten();
-
-    window
-        .set_size(LogicalSize::new(width, height))
-        .map_err(|e| e.to_string())?;
 
     if let Some(pos) = current_pos {
         let mut next_x = pos.x + (shift_x * scale).round() as i32;
@@ -245,8 +243,6 @@ fn resize_mini_window(
         if let Some(mon) = monitor {
             let mon_pos = mon.position();
             let mon_size = mon.size();
-            let phys_w = (width * scale).round() as i32;
-            let phys_h = (height * scale).round() as i32;
             let min_x = mon_pos.x + 8;
             let max_x = (mon_pos.x + mon_size.width as i32 - phys_w - 8).max(min_x);
             let min_y = mon_pos.y + 8;
@@ -254,11 +250,25 @@ fn resize_mini_window(
             next_x = next_x.clamp(min_x, max_x);
             next_y = next_y.clamp(min_y, max_y);
         }
+
+        #[cfg(windows)]
+        if let Ok(hwnd) = window.hwnd() {
+            set_window_bounds_atomic(hwnd.0 as isize, next_x, next_y, phys_w, phys_h);
+            return Ok(());
+        }
+
+        window
+            .set_size(LogicalSize::new(width, height))
+            .map_err(|e| e.to_string())?;
         if next_x != pos.x || next_y != pos.y {
             let _ = window.set_position(PhysicalPosition::new(next_x, next_y));
         }
+        return Ok(());
     }
 
+    window
+        .set_size(LogicalSize::new(width, height))
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
