@@ -23,6 +23,8 @@ const KEYRING_SERVICE: &str = "app.isla.desktop";
 const KEY_TOKENS: &str = "google_oauth_tokens";
 const KEY_PROFILE: &str = "google_account_profile";
 const KEY_CLIENT_CFG: &str = "google_oauth_client_cfg";
+const KEY_WEATHER_OWM: &str = "weather_owm_api_key";
+const KEY_WEATHER_API: &str = "weather_api_key";
 
 /// Minimal least-privilege Google OAuth scopes required by iSla's synced mini-apps.
 pub const GOOGLE_SCOPES: &[&str] = &[
@@ -77,6 +79,22 @@ impl GoogleOAuthConfig {
         })
     }
 
+    pub fn from_compile_env() -> Result<Self, AuthError> {
+        let client_id = option_env!("ISLA_GOOGLE_CLIENT_ID")
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.contains("your-google-desktop-client-id"))
+            .ok_or(AuthError::MissingClientId)?;
+        let client_secret = option_env!("ISLA_GOOGLE_CLIENT_SECRET")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        Ok(Self {
+            client_id: client_id.to_string(),
+            client_secret,
+            scopes: GOOGLE_SCOPES.iter().map(|s| (*s).to_string()).collect(),
+        })
+    }
+
     pub fn load_active() -> Result<Self, AuthError> {
         if let Ok(env_cfg) = Self::from_env() {
             return Ok(env_cfg);
@@ -90,7 +108,7 @@ impl GoogleOAuthConfig {
                 });
             }
         }
-        Err(AuthError::MissingClientId)
+        Self::from_compile_env()
     }
 }
 
@@ -108,7 +126,16 @@ pub struct AccountProfile {
 pub struct GoogleAuthStatus {
     pub profile: Option<AccountProfile>,
     pub has_client_id: bool,
+    pub has_saved_session: bool,
+    pub using_builtin_client: bool,
     pub client_id_hint: Option<String>,
+}
+
+/// Optional BYO Weather provider keys persisted strictly in OS Credential Manager.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WeatherApiKeys {
+    pub owm_api_key: String,
+    pub weather_api_key: String,
 }
 
 /// Token bundle persisted ONLY inside the OS Keychain / Windows Credential Manager.
@@ -237,14 +264,98 @@ pub fn load_stored_client_config() -> Result<Option<StoredClientConfig>, AuthErr
     Ok(serde_json::from_str(&raw).ok())
 }
 
+pub fn load_weather_api_keys() -> WeatherApiKeys {
+    WeatherApiKeys {
+        owm_api_key: OsKeyringVault::get_secret(KEY_WEATHER_OWM)
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        weather_api_key: OsKeyringVault::get_secret(KEY_WEATHER_API)
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+    }
+}
+
+pub fn save_weather_api_keys(
+    owm_api_key: Option<String>,
+    weather_api_key: Option<String>,
+) -> Result<(), AuthError> {
+    if let Some(owm) = owm_api_key {
+        let trimmed = owm.trim();
+        if trimmed.is_empty() {
+            OsKeyringVault::delete_secret(KEY_WEATHER_OWM)?;
+        } else {
+            OsKeyringVault::set_secret(KEY_WEATHER_OWM, trimmed)?;
+        }
+    }
+    if let Some(wapi) = weather_api_key {
+        let trimmed = wapi.trim();
+        if trimmed.is_empty() {
+            OsKeyringVault::delete_secret(KEY_WEATHER_API)?;
+        } else {
+            OsKeyringVault::set_secret(KEY_WEATHER_API, trimmed)?;
+        }
+    }
+    Ok(())
+}
+
+/// Validates that a Google avatar URL is strictly HTTPS on `googleusercontent.com`
+/// and compact enough to stay well below Windows Credential Manager's 2,560-byte limit.
+fn sanitize_google_avatar_url(url: Option<String>) -> Option<String> {
+    let raw = url?.trim().to_string();
+    if raw.is_empty() || raw.len() > 512 || !raw.starts_with("https://") {
+        return None;
+    }
+    let after_scheme = &raw["https://".len()..];
+    let host = after_scheme.split('/').next().unwrap_or("");
+    let host_no_port = host.split(':').next().unwrap_or("");
+    if host_no_port == "googleusercontent.com"
+        || host_no_port.ends_with(".googleusercontent.com")
+    {
+        Some(raw)
+    } else {
+        None
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 pub fn load_saved_google_profile() -> Option<AccountProfile> {
     let raw = OsKeyringVault::get_secret(KEY_PROFILE).ok()??;
-    serde_json::from_str(&raw).ok()
+    let mut parsed: AccountProfile = serde_json::from_str(&raw).ok()?;
+    // Strip any legacy oversized/untrusted avatar field just in case
+    if let Some(ref url) = parsed.avatar_url {
+        if !url.starts_with("https://") {
+            parsed.avatar_url = None;
+        }
+    }
+    Some(parsed)
 }
 
 pub fn get_google_auth_status() -> GoogleAuthStatus {
     let profile = load_saved_google_profile();
+    let has_saved_session = OsKeyringVault
+        .load_tokens(KEY_TOKENS)
+        .ok()
+        .flatten()
+        .is_some();
+    let has_custom = GoogleOAuthConfig::from_env().is_ok()
+        || load_stored_client_config()
+            .ok()
+            .flatten()
+            .is_some_and(|c| !c.client_id.trim().is_empty());
     let cfg = GoogleOAuthConfig::load_active().ok();
+    let using_builtin_client = !has_custom && GoogleOAuthConfig::from_compile_env().is_ok();
     let client_id_hint = cfg.as_ref().map(|c| {
         let id = &c.client_id;
         if id.len() > 16 {
@@ -256,11 +367,31 @@ pub fn get_google_auth_status() -> GoogleAuthStatus {
     GoogleAuthStatus {
         profile,
         has_client_id: cfg.is_some(),
+        has_saved_session,
+        using_builtin_client,
         client_id_hint,
     }
 }
 
-pub fn sign_out_google_account() -> Result<(), AuthError> {
+pub async fn sign_out_google_account() -> Result<(), AuthError> {
+    // Best-effort remote token revocation on Google's OAuth 2.0 endpoint before local wipe
+    if let Ok(Some(bundle)) = OsKeyringVault.load_tokens(KEY_TOKENS) {
+        let token_to_revoke = bundle.refresh_token.unwrap_or(bundle.access_token);
+        if !token_to_revoke.trim().is_empty() {
+            if let Ok(http) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+            {
+                let body = format!("token={}", percent_encode(&token_to_revoke));
+                let _ = http
+                    .post("https://oauth2.googleapis.com/revoke")
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .body(body)
+                    .send()
+                    .await;
+            }
+        }
+    }
     let _ = OsKeyringVault::delete_secret(KEY_TOKENS);
     let _ = OsKeyringVault::delete_secret(KEY_PROFILE);
     Ok(())
@@ -368,53 +499,88 @@ pub async fn run_google_pkce_sign_in() -> Result<AccountProfile, AuthError> {
 
     open_system_browser(&auth_url)?;
 
-    // Wait up to 3 minutes for the browser loopback callback
-    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(180), listener.accept())
-        .await
-        .map_err(|_| AuthError::OAuthFlowFailed("Hết thời gian chờ đăng nhập Google (3 phút).".into()))?
-        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
-
-    let mut req_buf = [0u8; 4096];
-    let n = stream
-        .read(&mut req_buf)
-        .await
-        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
-    let req_str = String::from_utf8_lossy(&req_buf[..n]);
-    let first_line = req_str.lines().next().unwrap_or("");
-    let path_part = first_line.split_whitespace().nth(1).unwrap_or("");
-    let query = path_part.split_once('?').map(|(_, q)| q).unwrap_or("");
-
+    // Wait up to 3 minutes for the browser loopback `/callback` request
+    // (loop to ignore unrelated browser probes such as `/favicon.ico`).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
     let mut code: Option<String> = None;
     let mut returned_state: Option<String> = None;
     let mut oauth_err: Option<String> = None;
-    for pair in query.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            match k {
-                "code" => code = Some(percent_decode(v)),
-                "state" => returned_state = Some(percent_decode(v)),
-                "error" => oauth_err = Some(percent_decode(v)),
-                _ => {}
+
+    loop {
+        let remaining = deadline
+            .checked_duration_since(tokio::time::Instant::now())
+            .ok_or_else(|| {
+                AuthError::OAuthFlowFailed("Hết thời gian chờ đăng nhập Google (3 phút).".into())
+            })?;
+        let (mut stream, _) = tokio::time::timeout(remaining, listener.accept())
+            .await
+            .map_err(|_| {
+                AuthError::OAuthFlowFailed("Hết thời gian chờ đăng nhập Google (3 phút).".into())
+            })?
+            .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+        let mut req_buf = [0u8; 4096];
+        let n = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut req_buf))
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or(0);
+        if n == 0 {
+            continue;
+        }
+        let req_str = String::from_utf8_lossy(&req_buf[..n]);
+        let first_line = req_str.lines().next().unwrap_or("");
+        let mut parts = first_line.split_whitespace();
+        let method = parts.next().unwrap_or("");
+        let path_part = parts.next().unwrap_or("");
+
+        if method != "GET" || !(path_part == "/callback" || path_part.starts_with("/callback?")) {
+            let not_found =
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(not_found.as_bytes()).await;
+            let _ = stream.shutdown().await;
+            continue;
+        }
+
+        let query = path_part.split_once('?').map(|(_, q)| q).unwrap_or("");
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                match k {
+                    "code" => code = Some(percent_decode(v)),
+                    "state" => returned_state = Some(percent_decode(v)),
+                    "error" => oauth_err = Some(percent_decode(v)),
+                    _ => {}
+                }
             }
         }
-    }
 
-    let html_body = if oauth_err.is_none() && code.is_some() {
-        "<!doctype html><html><meta charset='utf-8'><body style='font-family:system-ui;background:#18191c;color:#f5f5f7;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>Đăng nhập Google thành công</h2><p style='opacity:.75'>Bạn có thể đóng tab này và quay lại ứng dụng iSla.</p></div></body></html>"
-    } else {
-        "<!doctype html><html><meta charset='utf-8'><body style='font-family:system-ui;background:#18191c;color:#ff6961;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>Đăng nhập bị hủy hoặc thất bại</h2><p style='opacity:.75;color:#f5f5f7'>Vui lòng quay lại iSla và thử lại.</p></div></body></html>"
-    };
-    let http_resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        html_body.len(),
-        html_body
-    );
-    let _ = stream.write_all(http_resp.as_bytes()).await;
-    let _ = stream.shutdown().await;
+        let state_valid = returned_state
+            .as_deref()
+            .is_some_and(|s| constant_time_eq(s.as_bytes(), state_token.as_bytes()));
+
+        let html_body = if oauth_err.is_none() && code.is_some() && state_valid {
+            "<!doctype html><html><meta charset='utf-8'><body style='font-family:system-ui;background:#18191c;color:#f5f5f7;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>Đăng nhập Google thành công</h2><p style='opacity:.75'>Bạn có thể đóng tab này và quay lại ứng dụng iSla.</p></div></body></html>"
+        } else {
+            "<!doctype html><html><meta charset='utf-8'><body style='font-family:system-ui;background:#18191c;color:#ff6961;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>Đăng nhập bị hủy hoặc thất bại</h2><p style='opacity:.75;color:#f5f5f7'>Vui lòng quay lại iSla và thử lại.</p></div></body></html>"
+        };
+        let http_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html_body.len(),
+            html_body
+        );
+        let _ = stream.write_all(http_resp.as_bytes()).await;
+        let _ = stream.shutdown().await;
+        break;
+    }
 
     if let Some(err) = oauth_err {
-        return Err(AuthError::OAuthFlowFailed(format!("Google từ chối: {err}")));
+        let safe_err: String = err.chars().take(64).collect();
+        return Err(AuthError::OAuthFlowFailed(format!("Google từ chối: {safe_err}")));
     }
-    if returned_state.as_deref() != Some(state_token.as_str()) {
+    if !returned_state
+        .as_deref()
+        .is_some_and(|s| constant_time_eq(s.as_bytes(), state_token.as_bytes()))
+    {
         return Err(AuthError::OAuthFlowFailed("CSRF state không khớp.".into()));
     }
     let auth_code = code.ok_or_else(|| AuthError::OAuthFlowFailed("Thiếu authorization code.".into()))?;
@@ -446,9 +612,21 @@ pub async fn run_google_pkce_sign_in() -> Result<AccountProfile, AuthError> {
         .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
 
     if !tok_res.status().is_success() {
-        let body = tok_res.text().await.unwrap_or_default();
+        let status = tok_res.status().as_u16();
+        let err_code = tok_res
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        let hint = match err_code.as_str() {
+            "invalid_client" => "Sai hoặc thiếu OAuth Client Secret (Desktop app).",
+            "invalid_grant" => "Mã xác thực đã hết hạn, vui lòng bấm Đăng nhập lại.",
+            "access_denied" => "Bạn đã từ chối cấp quyền truy cập.",
+            _ => "Vui lòng kiểm tra cấu hình OAuth hoặc thử đăng nhập lại.",
+        };
         return Err(AuthError::OAuthFlowFailed(format!(
-            "Đổi token thất bại: {body}"
+            "Đổi token thất bại ({err_code}): {hint}"
         )));
     }
     let tok: GoogleTokenResponse = tok_res
@@ -456,7 +634,7 @@ pub async fn run_google_pkce_sign_in() -> Result<AccountProfile, AuthError> {
         .await
         .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
 
-    // Fetch real Google user profile (name, email, avatar)
+    // Fetch real Google user profile (name, email, avatar URL)
     let info_res = http
         .get("https://openidconnect.googleapis.com/v1/userinfo")
         .bearer_auth(&tok.access_token)
@@ -469,24 +647,9 @@ pub async fn run_google_pkce_sign_in() -> Result<AccountProfile, AuthError> {
         .await
         .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
 
-    // Inline Google avatar as base64 data URL so it works offline & with zero CSP friction
-    let mut avatar_data_url = info.picture.clone();
-    if let Some(pic_url) = info.picture.as_deref() {
-        if let Ok(img_resp) = http.get(pic_url).send().await {
-            if img_resp.status().is_success() {
-                let mime = img_resp
-                    .headers()
-                    .get(reqwest::header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("image/jpeg")
-                    .to_string();
-                if let Ok(bytes) = img_resp.bytes().await {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    avatar_data_url = Some(format!("data:{mime};base64,{b64}"));
-                }
-            }
-        }
-    }
+    // Store ONLY the compact validated https://*.googleusercontent.com URL (~120 bytes)
+    // so KEY_PROFILE stays far below Windows Credential Manager's 2,560-byte blob limit.
+    let avatar_url = sanitize_google_avatar_url(info.picture);
 
     let expires_at = Utc::now() + chrono::Duration::seconds(tok.expires_in.unwrap_or(3600));
     let bundle = SecretTokenBundle {
@@ -506,11 +669,11 @@ pub async fn run_google_pkce_sign_in() -> Result<AccountProfile, AuthError> {
         provider: "google".to_string(),
         email,
         display_name,
-        avatar_url: avatar_data_url,
+        avatar_url,
         connected_at: Utc::now(),
     };
     if let Ok(profile_json) = serde_json::to_string(&profile) {
-        let _ = OsKeyringVault::set_secret(KEY_PROFILE, &profile_json);
+        OsKeyringVault::set_secret(KEY_PROFILE, &profile_json)?;
     }
 
     Ok(profile)
@@ -598,9 +761,15 @@ pub async fn sync_google_workspace_data() -> Result<GoogleSyncSnapshot, AuthErro
         .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
 
     let access_token = ensure_fresh_access_token(&http).await?;
-    let mut profile = load_saved_google_profile().ok_or(AuthError::NotSignedIn)?;
+    let mut profile = load_saved_google_profile().unwrap_or_else(|| AccountProfile {
+        provider: "google".to_string(),
+        email: String::new(),
+        display_name: "Google User".to_string(),
+        avatar_url: None,
+        connected_at: Utc::now(),
+    });
 
-    // 1. Refresh Google profile (display name & avatar)
+    // 1. Refresh Google profile (display name & compact validated avatar URL)
     if let Ok(info_res) = http
         .get("https://openidconnect.googleapis.com/v1/userinfo")
         .bearer_auth(&access_token)
@@ -614,21 +783,8 @@ pub async fn sync_google_workspace_data() -> Result<GoogleSyncSnapshot, AuthErro
             if let Some(email) = info.email {
                 profile.email = email;
             }
-            if let Some(pic) = info.picture {
-                if let Ok(img_resp) = http.get(&pic).send().await {
-                    if img_resp.status().is_success() {
-                        let mime = img_resp
-                            .headers()
-                            .get(reqwest::header::CONTENT_TYPE)
-                            .and_then(|v| v.to_str().ok())
-                            .unwrap_or("image/jpeg")
-                            .to_string();
-                        if let Ok(bytes) = img_resp.bytes().await {
-                            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                            profile.avatar_url = Some(format!("data:{mime};base64,{b64}"));
-                        }
-                    }
-                }
+            if let Some(safe_pic) = sanitize_google_avatar_url(info.picture) {
+                profile.avatar_url = Some(safe_pic);
             }
             if let Ok(json) = serde_json::to_string(&profile) {
                 let _ = OsKeyringVault::set_secret(KEY_PROFILE, &json);

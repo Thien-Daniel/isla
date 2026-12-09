@@ -3,6 +3,10 @@
  * Supports Open-Meteo (default, no key), wttr.in (no key), OpenWeatherMap (BYO key), WeatherAPI (BYO key).
  */
 
+import { invoke } from "@tauri-apps/api/core";
+
+const IS_TAURI_WX = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 export type WeatherProviderId = "open-meteo" | "wttr" | "openweathermap" | "weatherapi";
 export type TempUnit = "c" | "f";
 export type WindUnit = "kmh" | "mph";
@@ -13,6 +17,18 @@ export interface WeatherConfig {
   windUnit: WindUnit;
   owmApiKey: string;
   weatherApiKey: string;
+}
+
+interface StoredWeatherPrefs {
+  provider: WeatherProviderId;
+  tempUnit: TempUnit;
+  windUnit: WindUnit;
+  updatedAt?: number;
+}
+
+interface KeyringWeatherKeys {
+  owm_api_key: string;
+  weather_api_key: string;
 }
 
 export const WEATHER_CONFIG_KEY = "isla.weather.config.v1";
@@ -66,7 +82,15 @@ export function loadWeatherConfig(): WeatherConfig {
   try {
     const raw = localStorage.getItem(WEATHER_CONFIG_KEY);
     if (!raw) return defaults;
-    return { ...defaults, ...(JSON.parse(raw) as Partial<WeatherConfig>) };
+    const parsed = JSON.parse(raw) as Partial<WeatherConfig>;
+    return {
+      provider: parsed.provider ?? defaults.provider,
+      tempUnit: parsed.tempUnit ?? defaults.tempUnit,
+      windUnit: parsed.windUnit ?? defaults.windUnit,
+      // Never retain plaintext API keys from localStorage when running inside Tauri
+      owmApiKey: IS_TAURI_WX ? "" : (parsed.owmApiKey ?? ""),
+      weatherApiKey: IS_TAURI_WX ? "" : (parsed.weatherApiKey ?? ""),
+    };
   } catch {
     return defaults;
   }
@@ -74,8 +98,59 @@ export function loadWeatherConfig(): WeatherConfig {
 
 export function saveWeatherConfig(cfg: WeatherConfig) {
   try {
-    localStorage.setItem(WEATHER_CONFIG_KEY, JSON.stringify(cfg));
+    // Store ONLY non-secret preferences in localStorage; API keys live in Windows Credential Manager
+    const safePrefs: StoredWeatherPrefs = {
+      provider: cfg.provider,
+      tempUnit: cfg.tempUnit,
+      windUnit: cfg.windUnit,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(WEATHER_CONFIG_KEY, JSON.stringify(safePrefs));
   } catch {}
+}
+
+export async function loadWeatherConfigWithKeys(): Promise<WeatherConfig> {
+  const base = loadWeatherConfig();
+  if (!IS_TAURI_WX) return base;
+
+  // One-time migration: if legacy plaintext keys exist in localStorage, move them into Windows Credential Manager and scrub localStorage
+  try {
+    const raw = localStorage.getItem(WEATHER_CONFIG_KEY);
+    if (raw) {
+      const legacy = JSON.parse(raw) as Partial<WeatherConfig>;
+      if (legacy.owmApiKey || legacy.weatherApiKey) {
+        await invoke("set_weather_api_keys", {
+          owmApiKey: legacy.owmApiKey || null,
+          weatherApiKey: legacy.weatherApiKey || null,
+        });
+        saveWeatherConfig(base);
+      }
+    }
+  } catch {}
+
+  try {
+    const keys = await invoke<KeyringWeatherKeys>("get_weather_api_keys");
+    return {
+      ...base,
+      owmApiKey: keys.owm_api_key ?? "",
+      weatherApiKey: keys.weather_api_key ?? "",
+    };
+  } catch {
+    return base;
+  }
+}
+
+export async function saveWeatherApiKeysSecure(
+  owmApiKey?: string,
+  weatherApiKey?: string
+): Promise<void> {
+  if (!IS_TAURI_WX) return;
+  await invoke("set_weather_api_keys", {
+    owmApiKey: owmApiKey !== undefined ? owmApiKey : null,
+    weatherApiKey: weatherApiKey !== undefined ? weatherApiKey : null,
+  });
+  // Notify other windows (e.g. open WeatherApp) with a non-secret timestamp bump
+  saveWeatherConfig(loadWeatherConfig());
 }
 
 export interface SavedCity {

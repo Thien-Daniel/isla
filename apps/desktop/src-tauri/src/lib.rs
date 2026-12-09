@@ -7,9 +7,10 @@ use std::sync::{
 use std::time::Duration;
 
 use isla_auth::{
-    get_google_auth_status, run_google_pkce_sign_in, save_stored_client_config,
-    sign_out_google_account, sync_google_workspace_data, AccountProfile, GoogleAuthStatus,
-    GoogleSyncSnapshot,
+    get_google_auth_status, load_weather_api_keys, run_google_pkce_sign_in,
+    save_stored_client_config, save_weather_api_keys, sign_out_google_account,
+    sync_google_workspace_data, AccountProfile, GoogleAuthStatus, GoogleSyncSnapshot,
+    WeatherApiKeys,
 };
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
@@ -479,14 +480,27 @@ async fn start_google_sign_in() -> Result<AccountProfile, String> {
 }
 
 #[tauri::command]
-fn sign_out_google() -> Result<GoogleAuthStatus, String> {
-    sign_out_google_account().map_err(|e| e.to_string())?;
+async fn sign_out_google() -> Result<GoogleAuthStatus, String> {
+    sign_out_google_account().await.map_err(|e| e.to_string())?;
     Ok(get_google_auth_status())
 }
 
 #[tauri::command]
 async fn sync_google_now() -> Result<GoogleSyncSnapshot, String> {
     sync_google_workspace_data().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_weather_api_keys() -> WeatherApiKeys {
+    load_weather_api_keys()
+}
+
+#[tauri::command]
+fn set_weather_api_keys(
+    owm_api_key: Option<String>,
+    weather_api_key: Option<String>,
+) -> Result<(), String> {
+    save_weather_api_keys(owm_api_key, weather_api_key).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -743,6 +757,8 @@ pub fn run() {
             start_google_sign_in,
             sign_out_google,
             sync_google_now,
+            get_weather_api_keys,
+            set_weather_api_keys,
             open_external_url,
             trigger_welcome_hud,
             quit_isla,

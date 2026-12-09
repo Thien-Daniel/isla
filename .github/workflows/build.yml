@@ -33,12 +33,17 @@ jobs:
           npm run build
 
       - name: Check entire Rust workspace
+        env:
+          ISLA_GOOGLE_CLIENT_ID: ${{ secrets.ISLA_GOOGLE_CLIENT_ID }}
+          ISLA_GOOGLE_CLIENT_SECRET: ${{ secrets.ISLA_GOOGLE_CLIENT_SECRET }}
         run: cargo check --workspace
 
       - name: Build Tauri v2 Windows installer
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISLA_GOOGLE_CLIENT_ID: ${{ secrets.ISLA_GOOGLE_CLIENT_ID }}
+          ISLA_GOOGLE_CLIENT_SECRET: ${{ secrets.ISLA_GOOGLE_CLIENT_SECRET }}
         with:
           projectPath: apps/desktop
           args: --bundles nsis

@@ -88,7 +88,16 @@ export function CalendarApp() {
   onMount(() => {
     document.title = "Lịch";
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
-    onCleanup(() => window.clearInterval(timer));
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_CAL_EVENTS) {
+        setUserEvents(loadUserEvents());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    onCleanup(() => {
+      window.clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    });
   });
 
   function scrollTimelineToWorkday() {

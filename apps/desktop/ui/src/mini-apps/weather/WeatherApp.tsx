@@ -22,6 +22,7 @@ import {
   formatWind,
   loadSavedCities,
   loadWeatherConfig,
+  loadWeatherConfigWithKeys,
   saveCities,
   searchCitiesOnline,
   uvInfo,
@@ -230,14 +231,18 @@ export function WeatherApp() {
 
   onMount(() => {
     document.title = "Thời tiết";
-    void refreshAll(config(), cities());
+    void loadWeatherConfigWithKeys().then((fullCfg) => {
+      setConfig(fullCfg);
+      void refreshAll(fullCfg, cities());
+    });
 
-    // Live sync if user changes Weather Data Source in Settings window
+    // Live sync if user changes Weather Data Source or API key in Settings window
     const onStorage = (e: StorageEvent) => {
       if (e.key === WEATHER_CONFIG_KEY) {
-        const nextCfg = loadWeatherConfig();
-        setConfig(nextCfg);
-        void refreshAll(nextCfg, cities());
+        void loadWeatherConfigWithKeys().then((nextCfg) => {
+          setConfig(nextCfg);
+          void refreshAll(nextCfg, cities());
+        });
       }
     };
     window.addEventListener("storage", onStorage);

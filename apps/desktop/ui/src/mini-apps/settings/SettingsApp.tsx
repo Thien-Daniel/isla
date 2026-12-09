@@ -6,6 +6,8 @@ import {
   WeatherConfig,
   WeatherProviderId,
   loadWeatherConfig,
+  loadWeatherConfigWithKeys,
+  saveWeatherApiKeysSecure,
   saveWeatherConfig,
 } from "../weather/weatherSources";
 import {
@@ -31,6 +33,8 @@ interface AccountProfile {
 interface GoogleAuthStatus {
   profile: AccountProfile | null;
   has_client_id: boolean;
+  has_saved_session: boolean;
+  using_builtin_client: boolean;
   client_id_hint: string | null;
 }
 
@@ -182,6 +186,8 @@ export function SettingsApp() {
   const [authStatus, setAuthStatus] = createSignal<GoogleAuthStatus>({
     profile: null,
     has_client_id: false,
+    has_saved_session: false,
+    using_builtin_client: false,
     client_id_hint: null,
   });
   const [clientIdInput, setClientIdInput] = createSignal<string>("");
@@ -246,8 +252,15 @@ export function SettingsApp() {
       invoke<boolean>("get_hide_on_fullscreen")
         .then(setHideFullscreen)
         .catch(() => {});
+      void loadWeatherConfigWithKeys().then(setWxCfg);
       invoke<GoogleAuthStatus>("get_google_account")
-        .then(setAuthStatus)
+        .then((st) => {
+          setAuthStatus(st);
+          // Auto-recover profile if a valid Keyring OAuth token exists (e.g. upgraded from legacy build)
+          if (st.has_saved_session && !st.profile) {
+            void handleGoogleSyncNow();
+          }
+        })
         .catch(() => {});
     }
   });
@@ -266,7 +279,11 @@ export function SettingsApp() {
   function updateWxCfg(patch: Partial<WeatherConfig>) {
     const next = { ...wxCfg(), ...patch };
     setWxCfg(next);
-    saveWeatherConfig(next);
+    if (patch.owmApiKey !== undefined || patch.weatherApiKey !== undefined) {
+      void saveWeatherApiKeysSecure(patch.owmApiKey, patch.weatherApiKey).catch(() => {});
+    } else {
+      saveWeatherConfig(next);
+    }
     setWxSavedMsg(true);
     window.setTimeout(() => setWxSavedMsg(false), 1800);
   }
@@ -311,7 +328,7 @@ export function SettingsApp() {
     setAuthMsg(null);
     try {
       const profile = await invoke<AccountProfile>("start_google_sign_in");
-      setAuthStatus((prev) => ({ ...prev, profile }));
+      setAuthStatus((prev) => ({ ...prev, profile, has_saved_session: true }));
       setAuthMsg({ kind: "ok", text: `Đã đăng nhập thành công: ${profile.display_name}` });
     } catch (err) {
       setAuthMsg({ kind: "err", text: String(err) });
@@ -338,7 +355,7 @@ export function SettingsApp() {
     setAuthMsg(null);
     try {
       const snap = await invoke<GoogleSyncSnapshot>("sync_google_now");
-      setAuthStatus((prev) => ({ ...prev, profile: snap.profile }));
+      setAuthStatus((prev) => ({ ...prev, profile: snap.profile, has_saved_session: true }));
 
       // Merge Google Calendar events into local Calendar storage
       try {
@@ -616,41 +633,53 @@ export function SettingsApp() {
 
                 <div class="set-row">
                   <div class="set-row-meta">
-                    <div class="set-row-title">Trạng thái kết nối</div>
+                    <div class="set-row-title">{tr("Trạng thái kết nối", "Connection Status")}</div>
                     <div class="set-status-dot">
                       <span
                         class={authStatus().profile ? "set-dot-green" : "set-dot-gray"}
                       />
                       <span>
                         {authStatus().profile
-                          ? lastSyncInfo() || "Đã kết nối · Token bảo vệ trong Windows Credential Manager"
+                          ? lastSyncInfo() ||
+                            tr(
+                              "Đã kết nối · Token bảo vệ trong Windows Credential Manager",
+                              "Connected · Token protected in Windows Credential Manager"
+                            )
                           : authStatus().has_client_id
-                            ? `Sẵn sàng đăng nhập (Client ID: ${authStatus().client_id_hint})`
-                            : "Chưa cấu hình Google Desktop Client ID"}
+                            ? tr(
+                                "Sẵn sàng đăng nhập 1 chạm qua trình duyệt (PKCE · hỗ trợ 2FA & Passkey)",
+                                "Ready for 1-click browser sign-in (PKCE · 2FA & Passkey safe)"
+                              )
+                            : tr(
+                                "Chưa cấu hình Google Desktop Client ID",
+                                "Google Desktop Client ID not configured"
+                              )}
                       </span>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: "6px" }}>
-                    <input
-                      ref={jsonFileInputRef}
-                      type="file"
-                      accept=".json,application/json"
-                      style={{ display: "none" }}
-                      onChange={(e) => void handleImportGoogleJson(e)}
-                    />
-                    <button
-                      class="set-pill-btn"
-                      onClick={() => jsonFileInputRef?.click()}
-                    >
-                      Nhập tệp JSON
-                    </button>
-                    <button
-                      class="set-pill-btn"
-                      onClick={() => setShowClientSetup(!showClientSetup())}
-                    >
-                      {showClientSetup() ? "Ẩn" : "Cấu hình..."}
-                    </button>
-                  </div>
+                  <input
+                    ref={jsonFileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: "none" }}
+                    onChange={(e) => void handleImportGoogleJson(e)}
+                  />
+                  <Show when={!authStatus().has_client_id}>
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button
+                        class="set-pill-btn"
+                        onClick={() => jsonFileInputRef?.click()}
+                      >
+                        {tr("Nhập tệp JSON", "Import JSON")}
+                      </button>
+                      <button
+                        class="set-pill-btn"
+                        onClick={() => setShowClientSetup(!showClientSetup())}
+                      >
+                        {showClientSetup() ? tr("Ẩn", "Hide") : tr("Cấu hình...", "Configure...")}
+                      </button>
+                    </div>
+                  </Show>
                 </div>
               </div>
 
@@ -664,8 +693,96 @@ export function SettingsApp() {
                 )}
               </Show>
 
+              <div class="set-group-title">
+                {tr("Quyền đồng bộ tối thiểu (Least-Privilege)", "Least-Privilege Sync Scopes")}
+              </div>
+              <div class="set-card">
+                <div class="set-row">
+                  <div class="set-row-meta">
+                    <div class="set-row-title">
+                      {tr("Hồ sơ Google (Tên & Ảnh đại diện)", "Google Profile (Name & Avatar)")}
+                    </div>
+                    <div class="set-row-sub">
+                      {tr(
+                        "Hiển thị trực tiếp trên thanh bên Cài đặt iSla · Không thu thập mật khẩu",
+                        "Displayed on the iSla Settings sidebar · Password never touches iSla"
+                      )}
+                    </div>
+                  </div>
+                  <span class={authStatus().profile ? "set-dot-green" : "set-dot-gray"} />
+                </div>
+                <div class="set-row">
+                  <div class="set-row-meta">
+                    <div class="set-row-title">Google Calendar · Google Tasks</div>
+                    <div class="set-row-sub">
+                      {tr(
+                        "Đồng bộ sự kiện Lịch & danh sách Lời nhắc trực tiếp với Google",
+                        "Syncs Calendar events & Reminders tasks directly with Google"
+                      )}
+                    </div>
+                  </div>
+                  <span class={authStatus().profile ? "set-dot-green" : "set-dot-gray"} />
+                </div>
+                <div class="set-row">
+                  <div class="set-row-meta">
+                    <div class="set-row-title">Google Drive (chỉ appDataFolder)</div>
+                    <div class="set-row-sub">
+                      {tr(
+                        "Không bao giờ truy cập tệp cá nhân trên Google Drive của bạn",
+                        "Never accesses your personal files on Google Drive"
+                      )}
+                    </div>
+                  </div>
+                  <span style={{ opacity: 0.6, "font-size": "11.5px" }}>
+                    {tr("Bảo mật", "Isolated")}
+                  </span>
+                </div>
+              </div>
+
+              <Show when={authStatus().has_client_id}>
+                <div class="set-group-title">
+                  {tr("Tùy chọn nâng cao (Lập trình viên)", "Advanced (Developer OAuth)")}
+                </div>
+                <div class="set-card">
+                  <div class="set-row">
+                    <div class="set-row-meta">
+                      <div class="set-row-title">
+                        {tr("Google OAuth Client tùy chỉnh", "Custom Google OAuth Client")}
+                      </div>
+                      <div class="set-row-sub">
+                        {authStatus().using_builtin_client
+                          ? tr(
+                              `Đang dùng OAuth tích hợp sẵn (${authStatus().client_id_hint})`,
+                              `Using built-in OAuth client (${authStatus().client_id_hint})`
+                            )
+                          : tr(
+                              `Đang dùng Client riêng (${authStatus().client_id_hint})`,
+                              `Using custom client (${authStatus().client_id_hint})`
+                            )}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button
+                        class="set-pill-btn"
+                        onClick={() => jsonFileInputRef?.click()}
+                      >
+                        {tr("Nhập JSON", "Import JSON")}
+                      </button>
+                      <button
+                        class="set-pill-btn"
+                        onClick={() => setShowClientSetup(!showClientSetup())}
+                      >
+                        {showClientSetup() ? tr("Ẩn", "Hide") : tr("Đổi Client...", "Change...")}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </Show>
+
               <Show when={showClientSetup() || (!authStatus().has_client_id && !authStatus().profile)}>
-                <div class="set-group-title">Thiết lập nhanh Google OAuth 2.0 Desktop (3 bước)</div>
+                <div class="set-group-title">
+                  {tr("Thiết lập nhanh Google OAuth 2.0 Desktop (3 bước)", "Quick Google OAuth 2.0 Desktop Setup")}
+                </div>
                 <form class="set-card" onSubmit={(e) => void handleSaveGoogleClient(e)}>
                   <div class="set-row">
                     <div class="set-row-meta">
@@ -688,7 +805,7 @@ export function SettingsApp() {
                     />
                   </div>
                   <div class="set-row" style={{ "flex-direction": "column", "align-items": "stretch" }}>
-                    <div class="set-row-title">Client Secret (tùy chọn với Google Desktop Client)</div>
+                    <div class="set-row-title">Client Secret (Desktop app)</div>
                     <input
                       class="set-input"
                       type="password"
@@ -704,24 +821,6 @@ export function SettingsApp() {
                   </div>
                 </form>
               </Show>
-
-              <div class="set-group-title">Quyền đồng bộ tối thiểu (Least-Privilege)</div>
-              <div class="set-card">
-                <div class="set-row">
-                  <div class="set-row-meta">
-                    <div class="set-row-title">Hồ sơ Google (Tên & Ảnh đại diện)</div>
-                    <div class="set-row-sub">Hiển thị trực tiếp trên thanh bên Cài đặt iSla</div>
-                  </div>
-                  <span class="set-dot-green" />
-                </div>
-                <div class="set-row">
-                  <div class="set-row-meta">
-                    <div class="set-row-title">Google Calendar · Google Tasks · Drive appDataFolder</div>
-                    <div class="set-row-sub">Không truy cập tệp cá nhân trên Google Drive của bạn</div>
-                  </div>
-                  <span style={{ opacity: 0.65, "font-size": "12px" }}>Phase 3</span>
-                </div>
-              </div>
             </Match>
 
             {/* ==================== 2. DYNAMIC ISLAND ==================== */}
@@ -967,7 +1066,7 @@ export function SettingsApp() {
               </div>
 
               <Show when={wxCfg().provider === "openweathermap"}>
-                <div class="set-group-title">Khóa API OpenWeatherMap</div>
+                <div class="set-group-title">Khóa API OpenWeatherMap (Lưu trong Windows Credential Manager)</div>
                 <div class="set-card">
                   <div class="set-row">
                     <input
@@ -982,7 +1081,7 @@ export function SettingsApp() {
               </Show>
 
               <Show when={wxCfg().provider === "weatherapi"}>
-                <div class="set-group-title">Khóa API WeatherAPI.com</div>
+                <div class="set-group-title">Khóa API WeatherAPI.com (Lưu trong Windows Credential Manager)</div>
                 <div class="set-card">
                   <div class="set-row">
                     <input

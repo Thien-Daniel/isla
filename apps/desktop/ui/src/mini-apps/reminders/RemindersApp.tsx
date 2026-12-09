@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onMount } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { tr } from "../../i18n";
 import "./reminders.css";
@@ -71,6 +71,12 @@ export function RemindersApp() {
 
   onMount(() => {
     document.title = "Lời nhắc";
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_REM_ITEMS) setTasks(loadTasks());
+      if (e.key === STORAGE_REM_LISTS) setLists(loadLists());
+    };
+    window.addEventListener("storage", onStorage);
+    onCleanup(() => window.removeEventListener("storage", onStorage));
   });
 
   function persistTasks(next: ReminderTask[]) {
