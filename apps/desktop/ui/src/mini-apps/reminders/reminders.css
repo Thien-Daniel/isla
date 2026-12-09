@@ -1,0 +1,338 @@
+/*
+ * iSla Reminders — 1:1 macOS Dark Reminders (Vietnamese)
+ * 100% Clean-Room MIT
+ */
+
+.rem-shell {
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  background: #1c1c1e;
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  cursor: default;
+}
+
+.rem-shell button {
+  outline: none;
+  cursor: default;
+}
+
+.rem-titlebar {
+  height: 36px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #202124;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+
+.rem-titlebar-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: rgba(245, 245, 247, 0.9);
+  pointer-events: none;
+}
+
+.rem-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* Left Sidebar (256px) */
+.rem-sidebar {
+  width: 256px;
+  flex-shrink: 0;
+  background: #222327;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 12px 12px 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+.rem-smart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.rem-smart-card {
+  border-radius: 11px;
+  border: none;
+  background: #303136;
+  color: #f5f5f7;
+  padding: 9px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  text-align: left;
+  transition: background 110ms ease;
+}
+
+.rem-smart-card:hover {
+  background: #383a40;
+}
+
+.rem-smart-card.is-active {
+  background: var(--smart-accent, #0a84ff);
+  color: #ffffff;
+}
+
+.rem-smart-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rem-smart-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 13px;
+}
+
+.rem-smart-card.is-active .rem-smart-badge {
+  background: #ffffff !important;
+  color: var(--smart-accent, #0a84ff);
+}
+
+.rem-smart-count {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.rem-smart-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(235, 235, 245, 0.72);
+}
+
+.rem-smart-card.is-active .rem-smart-label {
+  color: #ffffff;
+}
+
+.rem-section-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: rgba(235, 235, 245, 0.48);
+  padding: 0 6px 6px;
+}
+
+.rem-lists {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rem-list-row {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: #f5f5f7;
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.rem-list-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.rem-list-row.is-active {
+  background: #32343a;
+}
+
+.rem-list-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.rem-add-list-btn {
+  margin-top: 8px;
+  padding: 7px 6px;
+  border: none;
+  background: transparent;
+  color: rgba(235, 235, 245, 0.65);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+}
+
+.rem-add-list-btn:hover {
+  color: #ffffff;
+}
+
+/* Main Right Reminders Pane */
+.rem-main {
+  flex: 1;
+  min-width: 0;
+  padding: 18px 24px 20px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.rem-main-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.rem-main-title {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.rem-main-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.rem-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: rgba(235, 235, 245, 0.62);
+  font-size: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rem-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.rem-big-count {
+  font-size: 28px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  min-width: 24px;
+  text-align: right;
+}
+
+.rem-items-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.rem-item-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+}
+
+.rem-circle-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.6px solid rgba(235, 235, 245, 0.42);
+  background: transparent;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 11px;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+
+.rem-circle-check.is-done {
+  background: #0a84ff;
+  border-color: #0a84ff;
+}
+
+.rem-item-content {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rem-item-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #f5f5f7;
+  font-size: 14px;
+  outline: none;
+  user-select: text;
+}
+
+.rem-item-input.is-done {
+  text-decoration: line-through;
+  color: rgba(235, 235, 245, 0.42);
+}
+
+.rem-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+.rem-item-row:hover .rem-row-actions,
+.rem-row-actions.has-badge {
+  opacity: 1;
+}
+
+.rem-mini-tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(235, 235, 245, 0.72);
+  font-size: 11px;
+}
+
+.rem-mini-tag.is-flagged {
+  background: rgba(255, 159, 10, 0.22);
+  color: #ff9f0a;
+}
+
+.rem-mini-tag.is-today {
+  background: rgba(10, 132, 255, 0.2);
+  color: #409cff;
+}

@@ -196,7 +196,11 @@ pub enum SystemHudEvent {
     },
     CapsLock { on: bool },
     Language { code: String, name: String },
-    ArrowKey { direction: String },
+    ArrowKey {
+        direction: String,
+        win_snap: bool,
+        snap_zone: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,9 +434,15 @@ impl KeyboardHudPoller {
                     windows_keyboard::KeyboardHudChange::Language { code, name } => {
                         SystemHudEvent::Language { code, name }
                     }
-                    windows_keyboard::KeyboardHudChange::Arrow { direction } => {
-                        SystemHudEvent::ArrowKey { direction }
-                    }
+                    windows_keyboard::KeyboardHudChange::Arrow {
+                        direction,
+                        win_snap,
+                        snap_zone,
+                    } => SystemHudEvent::ArrowKey {
+                        direction,
+                        win_snap,
+                        snap_zone,
+                    },
                 })
                 .collect()
         }

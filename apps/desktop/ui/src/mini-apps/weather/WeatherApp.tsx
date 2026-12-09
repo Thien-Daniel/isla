@@ -1,0 +1,711 @@
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+} from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  SavedCity,
+  WEATHER_CONFIG_KEY,
+  WeatherConditionKind,
+  WeatherConfig,
+  WeatherData,
+  aqiInfo,
+  computeMoonPhase,
+  fetchWeatherForCity,
+  formatTemp,
+  formatWind,
+  loadSavedCities,
+  loadWeatherConfig,
+  saveCities,
+  searchCitiesOnline,
+  uvInfo,
+  windDirectionLabel,
+} from "./weatherSources";
+import "./weather.css";
+
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function SidebarIcon() {
+  return (
+    <svg width="16" height="13" viewBox="0 0 18 14" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="16" height="12" rx="2.5" stroke="currentColor" stroke-width="1.4" />
+      <line x1="6.3" y1="1.3" x2="6.3" y2="12.7" stroke="currentColor" stroke-width="1.3" />
+      <line x1="3" y1="4.5" x2="4.6" y2="4.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+      <line x1="3" y1="7" x2="4.6" y2="7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+      <line x1="3" y1="9.5" x2="4.6" y2="9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+function WeatherGlyph(props: { kind: WeatherConditionKind; night?: boolean; size?: number }) {
+  const s = () => props.size ?? 18;
+  return (
+    <Show
+      when={props.kind === "clear"}
+      fallback={
+        <Show
+          when={props.kind === "partly_cloudy"}
+          fallback={
+            <Show
+              when={props.kind === "rain"}
+              fallback={
+                <Show
+                  when={props.kind === "thunder"}
+                  fallback={
+                    <Show
+                      when={props.kind === "snow"}
+                      fallback={
+                        <svg width={s()} height={s()} viewBox="0 0 24 24" fill="none">
+                          <path
+                            d="M7 18h10.5a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7.2 8.7 4.2 4.2 0 0 0 7 18Z"
+                            fill="#E5ECF6"
+                          />
+                        </svg>
+                      }
+                    >
+                      <svg width={s()} height={s()} viewBox="0 0 24 24" fill="none">
+                        <path
+                          d="M6.5 14.5h11a3.5 3.5 0 0 0 .4-6.98 5 5 0 0 0-9.6-1.2A3.8 3.8 0 0 0 6.5 14.5Z"
+                          fill="#E5ECF6"
+                        />
+                        <circle cx="8.5" cy="18.5" r="1.2" fill="#BAE6FD" />
+                        <circle cx="12.5" cy="19.5" r="1.2" fill="#BAE6FD" />
+                        <circle cx="16" cy="18" r="1.2" fill="#BAE6FD" />
+                      </svg>
+                    </Show>
+                  }
+                >
+                  <svg width={s()} height={s()} viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M6.5 14.5h11a3.5 3.5 0 0 0 .4-6.98 5 5 0 0 0-9.6-1.2A3.8 3.8 0 0 0 6.5 14.5Z"
+                      fill="#CBD5E1"
+                    />
+                    <path d="M12.5 14L10 18h2.5l-1 4 4-5h-2.5l1-3h-1.5Z" fill="#FFD60A" />
+                  </svg>
+                </Show>
+              }
+            >
+              <svg width={s()} height={s()} viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M6.5 14.5h11a3.5 3.5 0 0 0 .4-6.98 5 5 0 0 0-9.6-1.2A3.8 3.8 0 0 0 6.5 14.5Z"
+                  fill="#E5ECF6"
+                />
+                <path
+                  d="M9 17.5L8 20.5M13 17.5L12 20.5M17 17.5L16 20.5"
+                  stroke="#64D2FF"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </Show>
+          }
+        >
+          <svg width={s()} height={s()} viewBox="0 0 24 24" fill="none">
+            <circle cx="15.5" cy="8.5" r="3.6" fill={props.night ? "#E2E8F0" : "#FFD60A"} />
+            <path
+              d="M6 18h10a3.5 3.5 0 0 0 .4-6.98 4.8 4.8 0 0 0-9.2-1.1A3.6 3.6 0 0 0 6 18Z"
+              fill="#F8FAFC"
+            />
+          </svg>
+        </Show>
+      }
+    >
+      <Show
+        when={!props.night}
+        fallback={
+          <svg width={s()} height={s()} viewBox="0 0 24 24" fill="none">
+            <path
+              d="M19.5 14.8A7.5 7.5 0 0 1 9.2 4.5a7.5 7.5 0 1 0 10.3 10.3Z"
+              fill="#F1F5F9"
+            />
+          </svg>
+        }
+      >
+        <svg width={s()} height={s()} viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="12" r="4.6" fill="#FFD60A" />
+          <path
+            d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M18.5 5.5l-1.6 1.6M7.1 16.9l-1.6 1.6"
+            stroke="#FFD60A"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+        </svg>
+      </Show>
+    </Show>
+  );
+}
+
+function WindCompassSvg(props: { speed: number; unit: string; deg: number }) {
+  return (
+    <svg width="92" height="92" viewBox="0 0 100 100" fill="none">
+      <circle cx="50" cy="50" r="40" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" stroke-dasharray="2 3" />
+      <text x="50" y="16" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-size="9" font-weight="700">B</text>
+      <text x="50" y="92" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-size="9" font-weight="700">N</text>
+      <text x="89" y="53" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-size="9" font-weight="700">Đ</text>
+      <text x="11" y="53" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-size="9" font-weight="700">T</text>
+      <g transform={`rotate(${props.deg} 50 50)`}>
+        <line x1="50" y1="22" x2="50" y2="78" stroke="rgba(255,255,255,0.55)" stroke-width="1.6" />
+        <polygon points="50,18 46,27 54,27" fill="#ffffff" />
+        <circle cx="50" cy="78" r="2.6" fill="rgba(255,255,255,0.85)" />
+      </g>
+      <circle cx="50" cy="50" r="18" fill="rgba(16, 36, 68, 0.72)" />
+      <text x="50" y="49" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="700">
+        {props.speed}
+      </text>
+      <text x="50" y="60" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-size="8.5">
+        {props.unit}
+      </text>
+    </svg>
+  );
+}
+
+function MoonDiscSvg(props: { ratio: number }) {
+  // Visual moon illumination disc
+  const lit = () => Math.max(0.05, Math.min(1, (1 - Math.cos(props.ratio * Math.PI * 2)) / 2));
+  return (
+    <svg width="80" height="80" viewBox="0 0 80 80" fill="none">
+      <defs>
+        <radialGradient id="islaMoonGrad" cx="38%" cy="35%" r="65%">
+          <stop offset="0%" stop-color="#f8fafc" />
+          <stop offset="65%" stop-color="#cbd5e1" />
+          <stop offset="100%" stop-color="#94a3b8" />
+        </radialGradient>
+        <clipPath id="islaMoonClip">
+          <circle cx="40" cy="40" r="34" />
+        </clipPath>
+      </defs>
+      <circle cx="40" cy="40" r="34" fill="rgba(15, 23, 42, 0.55)" stroke="rgba(255,255,255,0.18)" />
+      <g clip-path="url(#islaMoonClip)">
+        <circle cx={40 + (0.5 - lit()) * 42} cy="40" r="34" fill="url(#islaMoonGrad)" opacity="0.94" />
+        <circle cx="30" cy="30" r="5" fill="rgba(100,116,139,0.22)" />
+        <circle cx="48" cy="48" r="7" fill="rgba(100,116,139,0.18)" />
+        <circle cx="45" cy="26" r="3.5" fill="rgba(100,116,139,0.2)" />
+      </g>
+    </svg>
+  );
+}
+
+export function WeatherApp() {
+  const [config, setConfig] = createSignal<WeatherConfig>(loadWeatherConfig());
+  const [cities, setCities] = createSignal<SavedCity[]>(loadSavedCities());
+  const [selectedId, setSelectedId] = createSignal<string>(cities()[0]?.id ?? "hcm");
+  const [sidebarOpen, setSidebarOpen] = createSignal<boolean>(true);
+  const [hourlyMode, setHourlyMode] = createSignal<"temp" | "rain" | "wind">("temp");
+
+  const [weatherMap, setWeatherMap] = createSignal<Record<string, WeatherData>>({});
+  const [loading, setLoading] = createSignal<boolean>(true);
+
+  const [searchQuery, setSearchQuery] = createSignal("");
+  const [searchResults, setSearchResults] = createSignal<SavedCity[]>([]);
+  let searchTimer: number | undefined;
+
+  const moon = createMemo(() => computeMoonPhase());
+
+  async function refreshAll(cfg: WeatherConfig, list: SavedCity[]) {
+    setLoading(true);
+    const entries = await Promise.all(
+      list.map(async (c) => {
+        try {
+          const data = await fetchWeatherForCity(c, cfg);
+          return [c.id, data] as const;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const next: Record<string, WeatherData> = {};
+    for (const item of entries) {
+      if (item) next[item[0]] = item[1];
+    }
+    setWeatherMap((prev) => ({ ...prev, ...next }));
+    setLoading(false);
+  }
+
+  onMount(() => {
+    document.title = "Thời tiết";
+    void refreshAll(config(), cities());
+
+    // Live sync if user changes Weather Data Source in Settings window
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === WEATHER_CONFIG_KEY) {
+        const nextCfg = loadWeatherConfig();
+        setConfig(nextCfg);
+        void refreshAll(nextCfg, cities());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    const interval = window.setInterval(() => {
+      void refreshAll(config(), cities());
+    }, 10 * 60 * 1000);
+
+    onCleanup(() => {
+      window.clearTimeout(searchTimer);
+      window.clearInterval(interval);
+      window.removeEventListener("storage", onStorage);
+    });
+  });
+
+  createEffect(() => {
+    const q = searchQuery();
+    window.clearTimeout(searchTimer);
+    if (q.trim().length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    searchTimer = window.setTimeout(() => {
+      void searchCitiesOnline(q).then(setSearchResults).catch(() => setSearchResults([]));
+    }, 280);
+  });
+
+  const activeWeather = createMemo<WeatherData | null>(
+    () => weatherMap()[selectedId()] ?? weatherMap()[cities()[0]?.id ?? ""] ?? null
+  );
+
+  const weekRange = createMemo(() => {
+    const d = activeWeather()?.daily ?? [];
+    if (d.length === 0) return { min: 0, max: 40 };
+    return {
+      min: Math.min(...d.map((x) => x.minC)),
+      max: Math.max(...d.map((x) => x.maxC)),
+    };
+  });
+
+  function addCity(city: SavedCity) {
+    const exists = cities().find((c) => c.id === city.id || c.name === city.name);
+    if (exists) {
+      setSelectedId(exists.id);
+    } else {
+      const next = [...cities(), city];
+      setCities(next);
+      saveCities(next);
+      setSelectedId(city.id);
+      void fetchWeatherForCity(city, config())
+        .then((data) => setWeatherMap((prev) => ({ ...prev, [city.id]: data })))
+        .catch(() => {});
+    }
+    setSearchQuery("");
+    setSearchResults([]);
+  }
+
+  function removeCity(id: string, e: MouseEvent) {
+    e.stopPropagation();
+    const next = cities().filter((c) => c.id !== id);
+    if (next.length === 0) return;
+    setCities(next);
+    saveCities(next);
+    if (selectedId() === id) setSelectedId(next[0].id);
+  }
+
+  function closeWin() {
+    if (IS_TAURI) void getCurrentWindow().close();
+    else window.location.hash = "#notch";
+  }
+
+  function minWin() {
+    if (IS_TAURI) void getCurrentWindow().minimize();
+  }
+
+  function startDrag(e: MouseEvent) {
+    if (e.button !== 0) return;
+    const el = e.target as HTMLElement;
+    if (el.closest("button") || el.closest("input") || el.closest(".mac-traffic")) return;
+    if (IS_TAURI) void getCurrentWindow().startDragging();
+  }
+
+  function openSettings() {
+    if (IS_TAURI) {
+      void invoke("open_mini_app", { id: "settings" }).catch(() => {});
+    } else {
+      window.location.hash = "#app/settings";
+    }
+  }
+
+  const themeClass = createMemo(() => {
+    const w = activeWeather();
+    if (!w) return "theme-midday cond-partly_cloudy";
+    return `theme-${w.dayPhase} cond-${w.condition}`;
+  });
+
+  return (
+    <div class="wx-shell">
+      {/* Left Sidebar (1:1 Image 1) */}
+      <aside class={`wx-sidebar ${sidebarOpen() ? "" : "is-collapsed"}`}>
+        <div class="wx-sidebar-hdr" onMouseDown={startDrag}>
+          <div class="mac-traffic">
+            <button class="mac-dot close" title="Đóng" onClick={closeWin} />
+            <button class="mac-dot min" title="Thu nhỏ" onClick={minWin} />
+            <span class="mac-dot max" />
+          </div>
+          <button
+            class="wx-glass-circle"
+            title="Ẩn/hiện danh sách thành phố"
+            onClick={() => setSidebarOpen(!sidebarOpen())}
+          >
+            <SidebarIcon />
+          </button>
+        </div>
+
+        <div class="wx-search-wrap">
+          <div class="wx-search-box">
+            <span style={{ opacity: 0.65, "font-size": "12px" }}>🔍</span>
+            <input
+              class="wx-search-input"
+              placeholder="Tìm kiếm thành phố..."
+              value={searchQuery()}
+              onInput={(e) => setSearchQuery(e.currentTarget.value)}
+            />
+          </div>
+          <Show when={searchResults().length > 0}>
+            <div class="wx-search-results">
+              <For each={searchResults()}>
+                {(hit) => (
+                  <button class="wx-search-hit" onClick={() => addCity(hit)}>
+                    <span>{hit.name}</span>
+                    <span style={{ opacity: 0.6, "font-size": "11px" }}>{hit.country ?? ""}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+
+        <div class="wx-city-list">
+          <For each={cities()}>
+            {(c) => {
+              const info = () => weatherMap()[c.id];
+              const cardTheme = () =>
+                info() ? `theme-${info()!.dayPhase} cond-${info()!.condition}` : "theme-midday";
+              return (
+                <button
+                  class={`wx-city-card ${cardTheme()} ${selectedId() === c.id ? "is-selected" : ""}`}
+                  onClick={() => setSelectedId(c.id)}
+                >
+                  <Show when={!c.isMyLocation && cities().length > 1}>
+                    <span class="wx-city-del" onClick={(e) => removeCity(c.id, e)}>
+                      ×
+                    </span>
+                  </Show>
+                  <div class="wx-city-card-top">
+                    <div>
+                      <div class="wx-city-name">{c.name}</div>
+                      <div class="wx-city-sub">
+                        {c.isMyLocation ? "Vị trí của tôi" : info()?.localTimeStr ?? "--:--"}
+                      </div>
+                    </div>
+                    <div class="wx-city-temp">
+                      {info() ? `${formatTemp(info()!.tempC, config().tempUnit)}°` : "--"}
+                    </div>
+                  </div>
+                  <div class="wx-city-card-bot">
+                    <span>{info()?.conditionText ?? "Đang tải..."}</span>
+                    <span>
+                      {info()
+                        ? `C:${formatTemp(info()!.highC, config().tempUnit)}° T:${formatTemp(
+                            info()!.lowC,
+                            config().tempUnit
+                          )}°`
+                        : ""}
+                    </span>
+                  </div>
+                </button>
+              );
+            }}
+          </For>
+        </div>
+      </aside>
+
+      {/* Main Dynamic Weather Canvas */}
+      <main class={`wx-main ${themeClass()}`}>
+        {/* Time-of-day + Live Condition Atmospheric Layers */}
+        <div class="wx-atmo-layer" aria-hidden="true">
+          <Show when={activeWeather()?.dayPhase === "night" || activeWeather()?.dayPhase === "dusk"}>
+            <div class="wx-starfield" />
+          </Show>
+          <Show
+            when={
+              activeWeather()?.condition === "clear" ||
+              activeWeather()?.condition === "partly_cloudy"
+            }
+          >
+            <Show when={activeWeather()?.dayPhase !== "night"}>
+              <div class="wx-sun-halo" />
+            </Show>
+          </Show>
+          <Show when={activeWeather()?.condition !== "clear"}>
+            <div class="wx-cloud-canopy" />
+          </Show>
+          <Show
+            when={
+              activeWeather()?.condition === "rain" || activeWeather()?.condition === "thunder"
+            }
+          >
+            <div class="wx-rain-layer" />
+          </Show>
+        </div>
+
+        {/* Top Draggable Bar */}
+        <header class="wx-topbar" onMouseDown={startDrag}>
+          <div class="wx-topbar-left">
+            <Show when={!sidebarOpen()}>
+              <div class="mac-traffic">
+                <button class="mac-dot close" title="Đóng" onClick={closeWin} />
+                <button class="mac-dot min" title="Thu nhỏ" onClick={minWin} />
+                <span class="mac-dot max" />
+              </div>
+              <button
+                class="wx-glass-circle"
+                title="Mở danh sách thành phố"
+                onClick={() => setSidebarOpen(true)}
+              >
+                <SidebarIcon />
+              </button>
+            </Show>
+          </div>
+          <Show when={activeWeather()}>
+            {(w) => (
+              <span class="wx-phase-pill">
+                {w().dayPhaseLabel} · {w().localTimeStr}
+              </span>
+            )}
+          </Show>
+        </header>
+
+        <div class="wx-scroll">
+          <Show
+            when={activeWeather()}
+            fallback={
+              <div class="wx-hero" style={{ "padding-top": "80px" }}>
+                <div class="wx-hero-city">
+                  {loading() ? "Đang tải dữ liệu thời tiết..." : "Không thể tải dữ liệu"}
+                </div>
+              </div>
+            }
+          >
+            {(w) => {
+              const aqi = () => aqiInfo(w().aqi);
+              const uv = () => uvInfo(w().uvIndex);
+              const windUnitText = () => (config().windUnit === "mph" ? "mph" : "km/h");
+
+              return (
+                <>
+                  {/* Hero Header */}
+                  <div class="wx-hero">
+                    <div class="wx-hero-eyebrow">
+                      {w().city.isMyLocation ? "VỊ TRÍ CỦA TÔI" : `${w().dayPhaseLabel} · ${w().localTimeStr}`}
+                    </div>
+                    <div class="wx-hero-city">{w().city.name}</div>
+                    <div class="wx-hero-temp">
+                      {formatTemp(w().tempC, config().tempUnit)}°
+                    </div>
+                    <div class="wx-hero-cond">{w().conditionText}</div>
+                    <div class="wx-hero-hl">
+                      C:{formatTemp(w().highC, config().tempUnit)}° &nbsp;T:
+                      {formatTemp(w().lowC, config().tempUnit)}°
+                    </div>
+                  </div>
+
+                  {/* Row 1: Air Quality + Hourly Conditions */}
+                  <div class="wx-bento-top">
+                    <div class="wx-card">
+                      <div class="wx-card-hdr">CHẤT LƯỢNG KHÔNG KHÍ</div>
+                      <div class="wx-aqi-num">{w().aqi ?? "—"}</div>
+                      <div class="wx-aqi-status">{aqi().label}</div>
+                      <div class="wx-spectrum-bar">
+                        <span class="wx-spectrum-dot" style={{ left: `${aqi().pct}%` }} />
+                      </div>
+                      <div class="wx-card-desc">{aqi().desc}</div>
+                    </div>
+
+                    <div class="wx-card">
+                      <div class="wx-hourly-hdr">
+                        <div>
+                          <div class="wx-hourly-title">Diễn biến theo giờ</div>
+                          <div class="wx-hourly-sub">
+                            {hourlyMode() === "temp"
+                              ? `Nhiệt độ (°${config().tempUnit.toUpperCase()})`
+                              : hourlyMode() === "rain"
+                                ? "Khả năng mưa (%)"
+                                : `Tốc độ gió (${windUnitText()})`}
+                          </div>
+                        </div>
+                        <div class="wx-mode-pills">
+                          <button
+                            class={`wx-mode-pill-btn ${hourlyMode() === "temp" ? "is-active" : ""}`}
+                            title="Nhiệt độ"
+                            onClick={() => setHourlyMode("temp")}
+                          >
+                            ☁
+                          </button>
+                          <button
+                            class={`wx-mode-pill-btn ${hourlyMode() === "rain" ? "is-active" : ""}`}
+                            title="Mưa"
+                            onClick={() => setHourlyMode("rain")}
+                          >
+                            💧
+                          </button>
+                          <button
+                            class={`wx-mode-pill-btn ${hourlyMode() === "wind" ? "is-active" : ""}`}
+                            title="Gió"
+                            onClick={() => setHourlyMode("wind")}
+                          >
+                            〰
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="wx-hourly-strip">
+                        <For each={w().hourly}>
+                          {(h) => (
+                            <div class="wx-hour-col">
+                              <span class="wx-hour-time">{h.label}</span>
+                              <WeatherGlyph kind={h.condition} night={h.isNight} size={20} />
+                              <span class="wx-hour-val">
+                                {hourlyMode() === "temp"
+                                  ? `${formatTemp(h.tempC, config().tempUnit)}°`
+                                  : hourlyMode() === "rain"
+                                    ? `${h.precipProb}%`
+                                    : `${formatWind(h.windKmh, config().windUnit)}`}
+                              </span>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Mini Metric Cards (Left) + 7-Day Forecast (Right) */}
+                  <div class="wx-bento-bottom">
+                    <div class="wx-mini-grid">
+                      {/* Wind Compass */}
+                      <div class="wx-card">
+                        <div class="wx-card-hdr">GIÓ</div>
+                        <div class="wx-compass-wrap">
+                          <WindCompassSvg
+                            speed={formatWind(w().windKmh, config().windUnit)}
+                            unit={windUnitText()}
+                            deg={w().windDirDeg}
+                          />
+                          <div class="wx-mini-foot">
+                            Gió giật: {formatWind(w().windGustKmh, config().windUnit)} {windUnitText()}{" "}
+                            {windDirectionLabel(w().windDirDeg)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Moon Phase */}
+                      <div class="wx-card">
+                        <div class="wx-card-hdr">{moon().name}</div>
+                        <div class="wx-compass-wrap">
+                          <MoonDiscSvg ratio={moon().phaseRatio} />
+                          <div class="wx-mini-foot">Độ sáng: {moon().illumination}%</div>
+                        </div>
+                      </div>
+
+                      {/* Sunset / Sunrise */}
+                      <div class="wx-card">
+                        <div class="wx-card-hdr">HOÀNG HÔN</div>
+                        <div class="wx-big-metric">{w().sunset}</div>
+                        <div class="wx-card-desc" style={{ "margin-top": "8px", opacity: 0.85 }}>
+                          Bình minh: {w().sunrise}
+                        </div>
+                      </div>
+
+                      {/* UV Index */}
+                      <div class="wx-card">
+                        <div class="wx-card-hdr">CHỈ SỐ UV</div>
+                        <div class="wx-big-metric">{Math.round(w().uvIndex)}</div>
+                        <div style={{ "font-size": "13px", "font-weight": 600, "margin-top": "2px" }}>
+                          {uv().label}
+                        </div>
+                        <div class="wx-spectrum-bar" style={{ "margin-top": "8px" }}>
+                          <span class="wx-spectrum-dot" style={{ left: `${uv().pct}%` }} />
+                        </div>
+                      </div>
+
+                      {/* Humidity */}
+                      <div class="wx-card">
+                        <div class="wx-card-hdr">ĐỘ ẨM</div>
+                        <div class="wx-big-metric">{w().humidity}%</div>
+                        <div class="wx-card-desc" style={{ "margin-top": "6px" }}>
+                          Áp suất: {w().pressureHpa} hPa
+                        </div>
+                      </div>
+
+                      {/* Feels Like */}
+                      <div class="wx-card">
+                        <div class="wx-card-hdr">CẢM NHẬN</div>
+                        <div class="wx-big-metric">
+                          {formatTemp(w().feelsLikeC, config().tempUnit)}°
+                        </div>
+                        <div class="wx-card-desc" style={{ "margin-top": "6px" }}>
+                          Cập nhật lúc {w().updatedAt}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 7-Day Forecast Card */}
+                    <div class="wx-card">
+                      <div class="wx-card-hdr">DỰ BÁO 7 NGÀY</div>
+                      <For each={w().daily}>
+                        {(d) => {
+                          const span = () => Math.max(1, weekRange().max - weekRange().min);
+                          const leftPct = () => ((d.minC - weekRange().min) / span()) * 100;
+                          const widthPct = () =>
+                            Math.max(10, ((d.maxC - d.minC) / span()) * 100);
+                          return (
+                            <div class="wx-daily-row">
+                              <span class="wx-daily-day">{d.dayLabel}</span>
+                              <div class="wx-daily-icon-col">
+                                <WeatherGlyph kind={d.condition} size={18} />
+                                <Show when={d.precipProb >= 15}>
+                                  <span class="wx-daily-pop">{d.precipProb}%</span>
+                                </Show>
+                              </div>
+                              <span class="wx-daily-low">
+                                {formatTemp(d.minC, config().tempUnit)}°
+                              </span>
+                              <div class="wx-range-track">
+                                <div
+                                  class="wx-range-fill"
+                                  style={{
+                                    left: `${leftPct()}%`,
+                                    width: `${widthPct()}%`,
+                                  }}
+                                />
+                              </div>
+                              <span class="wx-daily-high">
+                                {formatTemp(d.maxC, config().tempUnit)}°
+                              </span>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </div>
+
+                  {/* Transparent Data Source Disclosure Footer */}
+                  <footer class="wx-source-footer">
+                    <div>
+                      <strong>Nguồn dữ liệu:</strong> Thời tiết bởi{" "}
+                      <strong>{w().weatherSourceName}</strong> ({w().weatherSourceDomain}) · Không
+                      khí: {w().aqiSource} · Định vị: {w().geoSourceName}
+                    </div>
+                    <button class="wx-source-btn" onClick={openSettings}>
+                      Đổi nguồn trong Cài đặt
+                    </button>
+                  </footer>
+                </>
+              );
+            }}
+          </Show>
+        </div>
+      </main>
+    </div>
+  );
+}

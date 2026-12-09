@@ -59,11 +59,11 @@ impl MiniAppId {
     fn default_size(self) -> (f64, f64) {
         match self {
             Self::Calculator => (244.0, 440.0),
-            Self::Weather => (430.0, 560.0),
-            Self::Reminders => (560.0, 520.0),
-            Self::Notes => (740.0, 520.0),
-            Self::Calendar => (780.0, 560.0),
-            Self::Settings => (680.0, 480.0),
+            Self::Weather => (900.0, 580.0),
+            Self::Reminders => (780.0, 560.0),
+            Self::Notes => (860.0, 540.0),
+            Self::Calendar => (1040.0, 620.0),
+            Self::Settings => (700.0, 500.0),
         }
     }
 }

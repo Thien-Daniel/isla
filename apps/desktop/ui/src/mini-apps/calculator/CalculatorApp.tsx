@@ -206,8 +206,15 @@ export function CalculatorApp() {
   const [rpnMode, setRpnMode] = createSignal<boolean>(initialPrefs.rpnMode);
   const [convertMode, setConvertMode] = createSignal<boolean>(initialPrefs.convertMode);
   const [sidebarOpen, setSidebarOpen] = createSignal<boolean>(initialPrefs.sidebarOpen);
+  const [sidebarVisualOpen, setSidebarVisualOpen] = createSignal<boolean>(initialPrefs.sidebarOpen);
+  const [windowHasSidebarSpace, setWindowHasSidebarSpace] = createSignal<boolean>(
+    initialPrefs.sidebarOpen
+  );
   const [angleUnit, setAngleUnit] = createSignal<AngleUnit>(initialPrefs.angleUnit);
   const [secondFn, setSecondFn] = createSignal<boolean>(false);
+
+  let stageRef: HTMLDivElement | undefined;
+  let sidebarCloseTimer: number | undefined;
 
   // Popovers
   const [menuOpen, setMenuOpen] = createSignal<boolean>(false);
@@ -258,8 +265,32 @@ export function CalculatorApp() {
     } catch {}
   });
 
+  // Smoothly orchestrate sidebar slide open/close with transparent Tauri window space
+  function toggleSidebar(next?: boolean) {
+    const target = next ?? !sidebarOpen();
+    if (target === sidebarOpen()) return;
+    window.clearTimeout(sidebarCloseTimer);
+    setSidebarOpen(target);
+
+    if (target) {
+      // 1) Allocate transparent space to the left immediately (keypad stays stationary)
+      setWindowHasSidebarSpace(true);
+      // 2) Next frame, glide the sidebar panel smoothly open (0 -> 218px)
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => setSidebarVisualOpen(true));
+      });
+    } else {
+      // 1) Glide the sidebar panel smoothly shut (218px -> 0) inside the existing window
+      setSidebarVisualOpen(false);
+      // 2) After CSS transition completes, reclaim window space cleanly
+      sidebarCloseTimer = window.setTimeout(() => {
+        setWindowHasSidebarSpace(false);
+      }, 245);
+    }
+  }
+
   // Dynamic Tauri window resizing with smooth sidebar anchor shift
-  let prevSidebar = sidebarOpen();
+  let prevWinSidebar = windowHasSidebarSpace();
   let didMountResize = false;
 
   function computeWindowSize(m: CalcMode, sb: boolean, conv: boolean): [number, number] {
@@ -274,11 +305,11 @@ export function CalculatorApp() {
 
   createEffect(() => {
     const m = mode();
-    const sb = sidebarOpen();
+    const sb = windowHasSidebarSpace();
     const conv = convertMode() && m !== "programmer";
     const [w, h] = computeWindowSize(m, sb, conv);
-    const shiftX = didMountResize ? (sb !== prevSidebar ? (sb ? -218 : 218) : 0) : 0;
-    prevSidebar = sb;
+    const shiftX = didMountResize ? (sb !== prevWinSidebar ? (sb ? -218 : 218) : 0) : 0;
+    prevWinSidebar = sb;
     didMountResize = true;
 
     if (IS_TAURI) {
@@ -813,37 +844,47 @@ export function CalculatorApp() {
 
   onMount(() => {
     document.title = "Máy tính";
+    stageRef?.focus();
+
+    const extractDigit = (e: KeyboardEvent): string | null => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return null;
+      if (/^[0-9]$/.test(e.key)) return e.key;
+      // Support physical Digit/Numpad keys even when Vietnamese keyboard layout (ă/â/ê/ô/đ) is active!
+      if (!e.shiftKey && /^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
+      if (/^Numpad[0-9]$/.test(e.code)) return e.code.slice(6);
+      return null;
+    };
 
     const onKeyDown = (e: KeyboardEvent) => {
       const ctrl = e.ctrlKey || e.metaKey;
 
       // Mode & View Shortcuts matching Image 1
-      if (ctrl && e.key === "1") {
+      if (ctrl && (e.key === "1" || e.code === "Digit1")) {
         e.preventDefault();
         switchMode("basic");
         return;
       }
-      if (ctrl && e.key === "2") {
+      if (ctrl && (e.key === "2" || e.code === "Digit2")) {
         e.preventDefault();
         switchMode("scientific");
         return;
       }
-      if (ctrl && e.key === "3") {
+      if (ctrl && (e.key === "3" || e.code === "Digit3")) {
         e.preventDefault();
         switchMode("programmer");
         return;
       }
-      if (ctrl && (e.key === "r" || e.key === "R")) {
+      if (ctrl && (e.key === "r" || e.key === "R" || e.code === "KeyR")) {
         e.preventDefault();
         if (mode() !== "programmer") toggleRpn();
         return;
       }
-      if (ctrl && (e.key === "h" || e.key === "H")) {
+      if (ctrl && (e.key === "h" || e.key === "H" || e.code === "KeyH")) {
         e.preventDefault();
-        setSidebarOpen(!sidebarOpen());
+        toggleSidebar();
         return;
       }
-      if (ctrl && (e.key === "c" || e.key === "C")) {
+      if (ctrl && (e.key === "c" || e.key === "C" || e.code === "KeyC")) {
         e.preventDefault();
         const text =
           mode() === "programmer"
@@ -852,7 +893,7 @@ export function CalculatorApp() {
         void navigator.clipboard?.writeText(text).catch(() => {});
         return;
       }
-      if (ctrl && (e.key === "v" || e.key === "V")) {
+      if (ctrl && (e.key === "v" || e.key === "V" || e.code === "KeyV")) {
         e.preventDefault();
         void navigator.clipboard
           ?.readText()
@@ -868,7 +909,8 @@ export function CalculatorApp() {
         return;
       }
 
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || e.key === "Delete") {
+        e.preventDefault();
         if (menuOpen() || pickerOpen()) {
           setMenuOpen(false);
           setPickerOpen(null);
@@ -879,43 +921,56 @@ export function CalculatorApp() {
         return;
       }
 
+      const digit = extractDigit(e);
+
       if (mode() === "programmer") {
-        if (/^[0-9a-fA-F]$/.test(e.key)) {
+        if (digit !== null) {
+          e.preventDefault();
+          progDigit(digit);
+        } else if (!ctrl && /^[a-fA-F]$/.test(e.key)) {
           e.preventDefault();
           progDigit(e.key.toUpperCase());
         } else if (e.key === "Backspace") {
           e.preventDefault();
           progBackspace();
-        } else if (e.key === "+") progChooseOp("+");
-        else if (e.key === "-") progChooseOp("−");
-        else if (e.key === "*") progChooseOp("×");
-        else if (e.key === "/") progChooseOp("÷");
-        else if (e.key === "Enter" || e.key === "=") {
+        } else if (e.key === "+" || e.code === "NumpadAdd") {
+          e.preventDefault();
+          progChooseOp("+");
+        } else if (e.key === "-" || e.code === "NumpadSubtract") {
+          e.preventDefault();
+          progChooseOp("−");
+        } else if (e.key === "*" || e.code === "NumpadMultiply") {
+          e.preventDefault();
+          progChooseOp("×");
+        } else if (e.key === "/" || e.code === "NumpadDivide") {
+          e.preventDefault();
+          progChooseOp("÷");
+        } else if (e.key === "Enter" || e.code === "NumpadEnter" || e.key === "=") {
           e.preventDefault();
           progEquals();
         }
         return;
       }
 
-      if (/^[0-9]$/.test(e.key)) {
+      if (digit !== null) {
         e.preventDefault();
-        handleDigit(e.key);
-      } else if (e.key === "." || e.key === ",") {
+        handleDigit(digit);
+      } else if (e.key === "." || e.key === "," || e.code === "NumpadDecimal") {
         e.preventDefault();
         handleDigit(".");
       } else if (e.key === "Backspace") {
         e.preventDefault();
         handleBackspace();
-      } else if (e.key === "+") {
+      } else if (e.key === "+" || e.code === "NumpadAdd") {
         e.preventDefault();
         handleBinaryOp("+");
-      } else if (e.key === "-") {
+      } else if (e.key === "-" || e.code === "NumpadSubtract") {
         e.preventDefault();
         handleBinaryOp("−");
-      } else if (e.key === "*") {
+      } else if (e.key === "*" || e.code === "NumpadMultiply") {
         e.preventDefault();
         handleBinaryOp("×");
-      } else if (e.key === "/") {
+      } else if (e.key === "/" || e.code === "NumpadDivide") {
         e.preventDefault();
         handleBinaryOp("÷");
       } else if (e.key === "%") {
@@ -930,14 +985,17 @@ export function CalculatorApp() {
       } else if (e.key === ")") {
         e.preventDefault();
         handleParen("rparen");
-      } else if (e.key === "Enter" || e.key === "=") {
+      } else if (e.key === "Enter" || e.code === "NumpadEnter" || e.key === "=") {
         e.preventDefault();
         handleEqualsOrEnter();
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+    window.addEventListener("keydown", onKeyDown, true);
+    onCleanup(() => {
+      window.clearTimeout(sidebarCloseTimer);
+      window.removeEventListener("keydown", onKeyDown, true);
+    });
   });
 
   // Display text & responsive font size classes
@@ -978,7 +1036,7 @@ export function CalculatorApp() {
 
   function TrafficLights() {
     return (
-      <div class="calc-traffic">
+      <div class="calc-traffic-pinned">
         <button class="mac-dot close" title="Đóng" onClick={closeWin} />
         <button class="mac-dot min" title="Thu nhỏ" onClick={minWin} />
         <span class="mac-dot disabled" aria-hidden="true" />
@@ -998,65 +1056,77 @@ export function CalculatorApp() {
 
   return (
     <div
-      class={`calc-shell ${isWide() ? "is-wide" : ""} ${sidebarOpen() ? "has-sidebar" : ""}`}
+      ref={stageRef}
+      tabIndex={0}
+      class="calc-stage"
+      onMouseDown={(e) => {
+        // Prevent buttons from stealing focus while keeping keyboard input active
+        if ((e.target as HTMLElement).closest("button")) {
+          e.preventDefault();
+        }
+        stageRef?.focus();
+      }}
     >
-      {/* Left History Sidebar (Images 3 & 4) */}
-      <Show when={sidebarOpen()}>
-        <aside class="calc-sidebar">
-          <div class="calc-sidebar-drag" onMouseDown={startDrag}>
-            <TrafficLights />
-          </div>
-          <div class="calc-history-list">
-            <Show
-              when={history().length > 0}
-              fallback={<div class="calc-history-empty">Chưa có lịch sử</div>}
-            >
-              <For each={history()}>
-                {(item) => (
-                  <button
-                    class="calc-history-item"
-                    onClick={() => {
-                      if (mode() === "programmer") {
-                        setProgVal(maskWord(BigInt(Math.trunc(item.rawValue)), progBits()));
-                        setProgFresh(true);
-                      } else {
-                        setNumericResult(item.rawValue);
-                        setLastExpr(item.expr);
-                      }
-                    }}
-                  >
-                    <span class="calc-history-expr">{item.expr}</span>
-                    <span class="calc-history-res">{item.result}</span>
-                  </button>
-                )}
-              </For>
+      <div
+        class={`calc-shell ${isWide() ? "is-wide" : ""} ${
+          mode() === "scientific" ? "is-scientific" : ""
+        } ${mode() === "programmer" ? "is-programmer" : ""} ${
+          sidebarVisualOpen() ? "has-sidebar" : ""
+        }`}
+      >
+        <TrafficLights />
+
+        {/* Left History Sidebar (Smooth macOS left-glide panel) */}
+        <aside class={`calc-sidebar ${sidebarVisualOpen() ? "is-open" : ""}`}>
+          <div class="calc-sidebar-inner">
+            <div class="calc-sidebar-drag" onMouseDown={startDrag} />
+            <div class="calc-history-list">
+              <Show
+                when={history().length > 0}
+                fallback={<div class="calc-history-empty">Chưa có lịch sử</div>}
+              >
+                <For each={history()}>
+                  {(item) => (
+                    <button
+                      class="calc-history-item"
+                      onClick={() => {
+                        if (mode() === "programmer") {
+                          setProgVal(maskWord(BigInt(Math.trunc(item.rawValue)), progBits()));
+                          setProgFresh(true);
+                        } else {
+                          setNumericResult(item.rawValue);
+                          setLastExpr(item.expr);
+                        }
+                      }}
+                    >
+                      <span class="calc-history-expr">{item.expr}</span>
+                      <span class="calc-history-res">{item.result}</span>
+                    </button>
+                  )}
+                </For>
+              </Show>
+            </div>
+            <Show when={history().length > 0}>
+              <div class="calc-sidebar-footer">
+                <button class="calc-clear-history-btn" onClick={clearHistory}>
+                  Xóa lịch sử
+                </button>
+              </div>
             </Show>
           </div>
-          <Show when={history().length > 0}>
-            <div class="calc-sidebar-footer">
-              <button class="calc-clear-history-btn" onClick={clearHistory}>
-                Xóa lịch sử
-              </button>
-            </div>
-          </Show>
         </aside>
-      </Show>
 
-      {/* Right Main Calculator Pane */}
-      <div class="calc-main">
-        {/* Top Toolbar (Traffic lights when sidebar closed + Sidebar Toggle + Mode Button) */}
-        <header class="calc-toolbar" onMouseDown={startDrag}>
-          <Show when={!sidebarOpen()}>
-            <TrafficLights />
-          </Show>
-
-          <button
-            class={`calc-glass-icon-btn calc-sidebar-btn ${sidebarOpen() ? "is-active" : ""}`}
-            title="Lịch sử (Ctrl+H)"
-            onClick={() => setSidebarOpen(!sidebarOpen())}
-          >
-            <SidebarToggleIcon />
-          </button>
+        {/* Right Main Calculator Pane */}
+        <div class="calc-main">
+          {/* Top Toolbar (Sidebar Toggle + Mode Button) */}
+          <header class="calc-toolbar" onMouseDown={startDrag}>
+            <button
+              class={`calc-glass-icon-btn calc-sidebar-btn ${sidebarOpen() ? "is-active" : ""}`}
+              title="Lịch sử (Ctrl+H)"
+              onClick={() => toggleSidebar()}
+            >
+              <SidebarToggleIcon />
+            </button>
 
           <button
             class={`calc-glass-icon-btn calc-mode-btn ${menuOpen() ? "is-active" : ""}`}
@@ -1688,6 +1758,7 @@ export function CalculatorApp() {
             </div>
           </div>
         </Show>
+      </div>
       </div>
     </div>
   );

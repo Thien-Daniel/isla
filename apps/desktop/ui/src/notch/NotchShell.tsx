@@ -40,6 +40,7 @@ import {
   TimerPauseIcon,
   TimerPlayIcon,
   VolumeSpeakerIcon,
+  WindowSnapZoneIcon,
 } from "./icons";
 import {
   ArrowDirection,
@@ -55,6 +56,7 @@ import {
   NotchVisualState,
   PrivacyDotsSnapshot,
   SystemHudEventPayload,
+  WindowSnapZone,
   formatElapsed,
   formatRemaining,
 } from "./types";
@@ -193,6 +195,8 @@ export function NotchShell() {
   const [langCode, setLangCode] = createSignal("EN");
   const [langName, setLangName] = createSignal("English");
   const [activeArrow, setActiveArrow] = createSignal<ArrowDirection>("right");
+  const [arrowWinSnap, setArrowWinSnap] = createSignal<boolean>(false);
+  const [arrowSnapZone, setArrowSnapZone] = createSignal<WindowSnapZone>("left_half");
   const [copyPreview, setCopyPreview] = createSignal("Nội dung sao chép");
   const [copyIsItalic, setCopyIsItalic] = createSignal(false);
   const [isScrubbing, setIsScrubbing] = createSignal(false);
@@ -739,7 +743,20 @@ export function NotchShell() {
         triggerSquishBloom("hud_language", 2100);
       } else if (ev.kind === "arrow_key") {
         setActiveArrow(ev.direction);
-        triggerSquishBloom("hud_arrows", 1450);
+        const isSnap = Boolean(ev.win_snap);
+        setArrowWinSnap(isSnap);
+        if (isSnap) {
+          const fallback: WindowSnapZone =
+            ev.direction === "left"
+              ? "left_half"
+              : ev.direction === "right"
+                ? "right_half"
+                : ev.direction === "up"
+                  ? "maximized"
+                  : "restored";
+          setArrowSnapZone(ev.snap_zone ?? fallback);
+        }
+        triggerSquishBloom("hud_arrows", isSnap ? 1700 : 1450);
       }
     };
 
@@ -1378,22 +1395,67 @@ export function NotchShell() {
               </div>
             </Show>
 
-            {/* 1:1 Arrow Keys Navigation HUD (lights up seamlessly in place) */}
+            {/* 1:1 Arrow Keys & Win+Arrow Window Snap Position HUD */}
             <Show when={visualState() === "hud_arrows"}>
-              <div class="isla-hud-arrows-card" onClick={(e) => e.stopPropagation()}>
-                <span class={`isla-arrow-slot ${activeArrow() === "left" ? "is-lit" : ""}`}>
-                  <ArrowHudLeftIcon />
-                </span>
-                <span class={`isla-arrow-slot ${activeArrow() === "up" ? "is-lit" : ""}`}>
-                  <ArrowHudUpIcon />
-                </span>
-                <span class={`isla-arrow-slot ${activeArrow() === "down" ? "is-lit" : ""}`}>
-                  <ArrowHudDownIcon />
-                </span>
-                <span class={`isla-arrow-slot ${activeArrow() === "right" ? "is-lit" : ""}`}>
-                  <ArrowHudRightIcon />
-                </span>
-              </div>
+              <Show
+                when={arrowWinSnap()}
+                fallback={
+                  <div class="isla-hud-arrows-card" onClick={(e) => e.stopPropagation()}>
+                    <span class={`isla-arrow-slot ${activeArrow() === "left" ? "is-lit" : ""}`}>
+                      <ArrowHudLeftIcon />
+                    </span>
+                    <span class={`isla-arrow-slot ${activeArrow() === "up" ? "is-lit" : ""}`}>
+                      <ArrowHudUpIcon />
+                    </span>
+                    <span class={`isla-arrow-slot ${activeArrow() === "down" ? "is-lit" : ""}`}>
+                      <ArrowHudDownIcon />
+                    </span>
+                    <span class={`isla-arrow-slot ${activeArrow() === "right" ? "is-lit" : ""}`}>
+                      <ArrowHudRightIcon />
+                    </span>
+                  </div>
+                }
+              >
+                {() => {
+                  const zone = () => arrowSnapZone();
+                  const leftZone = () =>
+                    zone() === "top_left" || zone() === "bottom_left" ? zone() : "left_half";
+                  const upZone = () => (zone() === "top_half" ? "top_half" : "maximized");
+                  const downZone = () =>
+                    zone() === "minimized"
+                      ? "minimized"
+                      : zone() === "bottom_half"
+                        ? "bottom_half"
+                        : "restored";
+                  const rightZone = () =>
+                    zone() === "top_right" || zone() === "bottom_right" ? zone() : "right_half";
+
+                  const leftLit = () =>
+                    zone() === "left_half" || zone() === "top_left" || zone() === "bottom_left";
+                  const upLit = () => zone() === "maximized" || zone() === "top_half";
+                  const downLit = () =>
+                    zone() === "restored" || zone() === "minimized" || zone() === "bottom_half";
+                  const rightLit = () =>
+                    zone() === "right_half" || zone() === "top_right" || zone() === "bottom_right";
+
+                  return (
+                    <div class="isla-hud-arrows-card" onClick={(e) => e.stopPropagation()}>
+                      <span class={`isla-arrow-slot ${leftLit() ? "is-lit" : ""}`}>
+                        <WindowSnapZoneIcon zone={leftZone()} />
+                      </span>
+                      <span class={`isla-arrow-slot ${upLit() ? "is-lit" : ""}`}>
+                        <WindowSnapZoneIcon zone={upZone()} />
+                      </span>
+                      <span class={`isla-arrow-slot ${downLit() ? "is-lit" : ""}`}>
+                        <WindowSnapZoneIcon zone={downZone()} />
+                      </span>
+                      <span class={`isla-arrow-slot ${rightLit() ? "is-lit" : ""}`}>
+                        <WindowSnapZoneIcon zone={rightZone()} />
+                      </span>
+                    </div>
+                  );
+                }}
+              </Show>
             </Show>
 
             {/* 1:1 Clipboard Copy Toast (Real text with ellipsis, or italic Image/File!) */}

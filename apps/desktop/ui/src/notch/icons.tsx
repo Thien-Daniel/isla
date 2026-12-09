@@ -779,6 +779,65 @@ export function ArrowHudRightIcon() {
   );
 }
 
+/**
+ * Crisp macOS/Windows Window Snap Zone icons shown in place of default arrows
+ * whenever the user presses `Win + Arrow` to tile/snap/maximize/minimize a window.
+ */
+export function WindowSnapZoneIcon(props: { zone: string }) {
+  const tileRect = () => {
+    switch (props.zone) {
+      case "left_half":
+        return { x: 4.5, y: 6.5, w: 9, h: 15 };
+      case "right_half":
+        return { x: 14.5, y: 6.5, w: 9, h: 15 };
+      case "top_left":
+        return { x: 4.5, y: 6.5, w: 9, h: 7 };
+      case "bottom_left":
+        return { x: 4.5, y: 14.5, w: 9, h: 7 };
+      case "top_right":
+        return { x: 14.5, y: 6.5, w: 9, h: 7 };
+      case "bottom_right":
+        return { x: 14.5, y: 14.5, w: 9, h: 7 };
+      case "top_half":
+        return { x: 4.5, y: 6.5, w: 19, h: 7 };
+      case "bottom_half":
+        return { x: 4.5, y: 14.5, w: 19, h: 7 };
+      case "maximized":
+        return { x: 4.5, y: 6.5, w: 19, h: 15 };
+      case "minimized":
+        return { x: 7.5, y: 18.5, w: 13, h: 3 };
+      case "restored":
+      default:
+        return { x: 7.5, y: 9, w: 13, h: 10 };
+    }
+  };
+
+  return (
+    <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      {/* Screen / desktop frame */}
+      <rect
+        x="2.2"
+        y="4.2"
+        width="23.6"
+        height="19.6"
+        rx="4"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-opacity="0.78"
+      />
+      {/* Active window tile inside frame */}
+      <rect
+        x={tileRect().x}
+        y={tileRect().y}
+        width={tileRect().w}
+        height={tileRect().h}
+        rx="1.8"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 /** 1:1 Orange Airplane icon for Airplane Mode HUD. */
 export function AirplaneIcon() {
   return (

@@ -1,0 +1,730 @@
+/*
+ * iSla Weather — 1:1 macOS Weather with Time-of-Day & Live Weather Atmospheric Themes
+ * 100% Clean-Room MIT
+ */
+
+.wx-shell {
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  position: relative;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: #1a2d4c;
+  cursor: default;
+}
+
+.wx-shell button {
+  outline: none;
+  cursor: default;
+}
+
+/* ============================================================================
+   Left Sidebar (228px, dark translucent glass matching Image 1)
+   ============================================================================ */
+.wx-sidebar {
+  width: 228px;
+  flex-shrink: 0;
+  height: 100%;
+  background: rgba(20, 32, 52, 0.72);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  z-index: 5;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.wx-sidebar.is-collapsed {
+  width: 0;
+  opacity: 0;
+  border-right-color: transparent;
+  overflow: hidden;
+}
+
+.wx-sidebar-hdr {
+  height: 46px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.wx-glass-circle {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 120ms ease;
+}
+
+.wx-glass-circle:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.wx-search-wrap {
+  padding: 0 12px 10px;
+  position: relative;
+}
+
+.wx-search-box {
+  height: 32px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+}
+
+.wx-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  font-size: 13px;
+  outline: none;
+  user-select: text;
+}
+
+.wx-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.wx-search-results {
+  position: absolute;
+  top: 38px;
+  left: 12px;
+  right: 12px;
+  border-radius: 12px;
+  background: rgba(24, 30, 42, 0.94);
+  backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wx-search-hit {
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #ffffff;
+  font-size: 12.5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.wx-search-hit:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.wx-city-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.wx-city-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.wx-city-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 4px;
+}
+
+.wx-city-card {
+  position: relative;
+  width: 100%;
+  min-height: 78px;
+  border-radius: 13px;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  transition: transform 110ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.wx-city-card:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.wx-city-card.is-selected {
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+
+.wx-city-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.wx-city-name {
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.15;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.wx-city-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.8);
+  margin-top: 2px;
+}
+
+.wx-city-temp {
+  font-size: 28px;
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.28);
+}
+
+.wx-city-card-bot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.88);
+  margin-top: 8px;
+}
+
+.wx-city-del {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.wx-city-card:hover .wx-city-del {
+  opacity: 1;
+}
+
+/* ============================================================================
+   Time-of-Day Sky Themes (Applied to Main Canvas AND Mini City Cards!)
+   ============================================================================ */
+.theme-dawn {
+  background: linear-gradient(180deg, #2b3564 0%, #6b527b 38%, #c97d72 76%, #f0b183 100%);
+}
+.theme-morning {
+  background: linear-gradient(180deg, #1d65b8 0%, #3a8ee0 48%, #73b6f0 100%);
+}
+.theme-midday {
+  background: linear-gradient(180deg, #1553a6 0%, #2472cc 46%, #4a96e6 100%);
+}
+.theme-afternoon {
+  background: linear-gradient(180deg, #1b5ea8 0%, #3c82c4 52%, #7eaed9 100%);
+}
+.theme-sunset {
+  background: linear-gradient(180deg, #242e5c 0%, #62466e 38%, #c46854 74%, #e89f5c 100%);
+}
+.theme-dusk {
+  background: linear-gradient(180deg, #151c3b 0%, #2b3561 48%, #54537c 100%);
+}
+.theme-night {
+  background: linear-gradient(180deg, #090f24 0%, #131f40 54%, #1e2e57 100%);
+}
+
+/* Live Weather Condition Atmospheric Modifiers */
+.cond-cloudy.theme-morning,
+.cond-cloudy.theme-midday,
+.cond-cloudy.theme-afternoon {
+  background: linear-gradient(180deg, #3c5470 0%, #57718c 50%, #7c95ad 100%);
+}
+.cond-rain {
+  background: linear-gradient(180deg, #1f2b3d 0%, #2d3e54 50%, #445a73 100%) !important;
+}
+.cond-thunder {
+  background: linear-gradient(180deg, #121724 0%, #1d2538 52%, #2c3750 100%) !important;
+}
+.cond-fog {
+  background: linear-gradient(180deg, #4b5d70 0%, #687b8e 55%, #8a9bad 100%) !important;
+}
+.cond-snow {
+  background: linear-gradient(180deg, #3a526e 0%, #5b7896 55%, #8ea8c2 100%) !important;
+}
+
+/* ============================================================================
+   Main Weather Canvas & Atmospheric Overlays
+   ============================================================================ */
+.wx-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: background 500ms ease;
+}
+
+/* Soft drifting cloud canopy at top (like Image 1!) */
+.wx-atmo-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.wx-cloud-canopy {
+  position: absolute;
+  top: -40px;
+  left: -12%;
+  right: -12%;
+  height: 210px;
+  background:
+    radial-gradient(ellipse 46% 62% at 22% 28%, rgba(255, 255, 255, 0.34) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 68% at 56% 18%, rgba(255, 255, 255, 0.28) 0%, transparent 74%),
+    radial-gradient(ellipse 42% 58% at 84% 34%, rgba(255, 255, 255, 0.24) 0%, transparent 72%);
+  filter: blur(18px);
+  animation: wxCloudDrift 22s ease-in-out infinite alternate;
+}
+
+@keyframes wxCloudDrift {
+  from { transform: translateX(-16px); }
+  to { transform: translateX(18px); }
+}
+
+.wx-sun-halo {
+  position: absolute;
+  top: -70px;
+  left: 50%;
+  width: 320px;
+  height: 220px;
+  transform: translateX(-50%);
+  background: radial-gradient(circle, rgba(255, 240, 195, 0.38) 0%, rgba(255, 210, 140, 0.12) 45%, transparent 72%);
+  filter: blur(14px);
+}
+
+.wx-starfield {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(1.3px 1.3px at 14% 16%, rgba(255, 255, 255, 0.85), transparent),
+    radial-gradient(1px 1px at 28% 9%, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(1.5px 1.5px at 42% 24%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 66% 12%, rgba(255, 255, 255, 0.72), transparent),
+    radial-gradient(1.4px 1.4px at 81% 20%, rgba(255, 255, 255, 0.85), transparent),
+    radial-gradient(1px 1px at 90% 8%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1.2px 1.2px at 55% 32%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 20% 35%, rgba(255, 255, 255, 0.5), transparent);
+  opacity: 0.9;
+}
+
+.wx-rain-layer {
+  position: absolute;
+  inset: -40px 0 0;
+  background-image: repeating-linear-gradient(
+    102deg,
+    transparent 0px,
+    transparent 22px,
+    rgba(215, 232, 255, 0.16) 22px,
+    rgba(215, 232, 255, 0.16) 23.5px
+  );
+  animation: wxRainFall 0.85s linear infinite;
+}
+
+@keyframes wxRainFall {
+  from { transform: translateY(-28px); }
+  to { transform: translateY(28px); }
+}
+
+.wx-topbar {
+  height: 44px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  z-index: 4;
+  flex-shrink: 0;
+}
+
+.wx-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wx-phase-pill {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+}
+
+.wx-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 22px 22px;
+  position: relative;
+  z-index: 2;
+}
+
+.wx-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.wx-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 4px;
+}
+
+/* ============================================================================
+   Hero Header (1:1 Image 1)
+   ============================================================================ */
+.wx-hero {
+  text-align: center;
+  padding: 6px 0 20px;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.22);
+}
+
+.wx-hero-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.wx-hero-city {
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.15;
+  margin-top: 2px;
+}
+
+.wx-hero-temp {
+  font-size: 74px;
+  font-weight: 200;
+  line-height: 1.02;
+  letter-spacing: -2px;
+  margin: 2px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.wx-hero-cond {
+  font-size: 15px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.wx-hero-hl {
+  font-size: 14px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+  margin-top: 2px;
+}
+
+/* ============================================================================
+   Bento Glass Cards Grid (1:1 Image 1 Layout)
+   ============================================================================ */
+.wx-bento-top {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.wx-bento-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.wx-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.wx-card {
+  background: rgba(12, 24, 48, 0.28);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 15px;
+  padding: 12px 14px;
+}
+
+.wx-card-hdr {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.64);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+/* Air Quality Card */
+.wx-aqi-num {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.wx-aqi-status {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.wx-spectrum-bar {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34c759 0%, #ffd60a 28%, #ff9f0a 50%, #ff453a 72%, #af52de 88%, #8e1e48 100%);
+  margin: 8px 0 10px;
+}
+
+.wx-spectrum-dot {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1.5px solid rgba(0, 0, 0, 0.35);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.4);
+}
+
+.wx-card-desc {
+  font-size: 12px;
+  line-height: 1.38;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+/* Hourly Conditions Card */
+.wx-hourly-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.wx-hourly-title {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.wx-hourly-sub {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.wx-mode-pills {
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.wx-mode-pill-btn {
+  width: 28px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wx-mode-pill-btn.is-active {
+  background: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.wx-hourly-strip {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  text-align: center;
+}
+
+.wx-hour-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.wx-hour-time {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.wx-hour-val {
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Wind Compass & Moon Phase */
+.wx-compass-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.wx-mini-foot {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.82);
+  text-align: center;
+}
+
+.wx-big-metric {
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 7-Day Forecast Card */
+.wx-daily-row {
+  display: grid;
+  grid-template-columns: 56px 34px 32px 1fr 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wx-daily-row:first-of-type {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.wx-daily-day {
+  font-weight: 600;
+}
+
+.wx-daily-icon-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+}
+
+.wx-daily-pop {
+  font-size: 10px;
+  font-weight: 700;
+  color: #64d2ff;
+  margin-top: 2px;
+}
+
+.wx-daily-low {
+  text-align: right;
+  color: rgba(255, 255, 255, 0.62);
+  font-weight: 500;
+}
+
+.wx-daily-high {
+  text-align: right;
+  font-weight: 600;
+}
+
+.wx-range-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.26);
+  overflow: hidden;
+}
+
+.wx-range-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5ac8fa 0%, #ffd60a 58%, #ff9f0a 100%);
+}
+
+/* Source Attribution Footer (Explicitly Required) */
+.wx-source-footer {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.wx-source-btn {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 110ms ease;
+}
+
+.wx-source-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}

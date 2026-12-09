@@ -62,6 +62,18 @@ export type MeetingActionPayload =
   | { action: "end_call"; hwnd: number; platform_id: string };
 
 export type ArrowDirection = "left" | "up" | "down" | "right";
+export type WindowSnapZone =
+  | "left_half"
+  | "right_half"
+  | "top_left"
+  | "top_right"
+  | "bottom_left"
+  | "bottom_right"
+  | "top_half"
+  | "bottom_half"
+  | "maximized"
+  | "restored"
+  | "minimized";
 
 export type SystemHudEventPayload =
   | { kind: "volume"; level: number; muted: boolean }
@@ -70,7 +82,7 @@ export type SystemHudEventPayload =
   | { kind: "clipboard_copied"; preview: string; is_italic_kind: boolean }
   | { kind: "caps_lock"; on: boolean }
   | { kind: "language"; code: string; name: string }
-  | { kind: "arrow_key"; direction: ArrowDirection };
+  | { kind: "arrow_key"; direction: ArrowDirection; win_snap?: boolean; snap_zone?: WindowSnapZone | null };
 
 export type NotchVisualState =
   | "squish"
