@@ -29,6 +29,8 @@ mod windows_overlay;
 mod windows_power;
 #[cfg(windows)]
 mod windows_privacy;
+#[cfg(windows)]
+mod windows_session;
 
 pub const GLOBAL_EXIT_HOTKEY_LABEL: &str = "Ctrl+Alt+Shift+F11";
 
@@ -200,6 +202,9 @@ pub enum SystemHudEvent {
         direction: String,
         win_snap: bool,
         snap_zone: Option<String>,
+    },
+    SessionWelcome {
+        reason: String,
     },
 }
 
@@ -449,6 +454,32 @@ impl KeyboardHudPoller {
         #[cfg(not(windows))]
         {
             Vec::new()
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct SessionHudPoller {
+    #[cfg(windows)]
+    inner: windows_session::SessionStatePoller,
+}
+
+impl SessionHudPoller {
+    pub fn poll(&mut self) -> Option<SystemHudEvent> {
+        #[cfg(windows)]
+        {
+            self.inner.poll().map(|tr| match tr {
+                windows_session::SessionTransition::Locked => SystemHudEvent::SessionWelcome {
+                    reason: "lock".to_string(),
+                },
+                windows_session::SessionTransition::Unlocked => SystemHudEvent::SessionWelcome {
+                    reason: "unlock".to_string(),
+                },
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            None
         }
     }
 }

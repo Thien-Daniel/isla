@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use isla_auth::{
     get_google_auth_status, run_google_pkce_sign_in, save_stored_client_config,
-    sign_out_google_account, AccountProfile, GoogleAuthStatus,
+    sign_out_google_account, sync_google_workspace_data, AccountProfile, GoogleAuthStatus,
+    GoogleSyncSnapshot,
 };
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
@@ -17,7 +18,7 @@ use isla_os::{
     poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence, send_media_command,
     set_lcd_brightness, set_master_mute, set_master_volume, set_window_bounds_atomic,
     switch_input_language, tick_overlay_cursor, toggle_capslock, KeyboardHudPoller, LiveOsSnapshot,
-    MediaControlCommand, MeetingAction, NotchHitBounds, SystemHudEvent,
+    MediaControlCommand, MeetingAction, NotchHitBounds, SessionHudPoller, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -484,6 +485,32 @@ fn sign_out_google() -> Result<GoogleAuthStatus, String> {
 }
 
 #[tauri::command]
+async fn sync_google_now() -> Result<GoogleSyncSnapshot, String> {
+    sync_google_workspace_data().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Chỉ cho phép mở liên kết https:// an toàn.".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn trigger_welcome_hud(app: AppHandle, reason: Option<String>) {
+    let r = reason.unwrap_or_else(|| "startup".to_string());
+    let _ = app.emit("isla://hud-event", SystemHudEvent::SessionWelcome { reason: r });
+}
+
+#[tauri::command]
 fn quit_isla(app: AppHandle, state: State<'_, IslaAppState>) {
     state.running.store(false, Ordering::SeqCst);
     app.exit(0);
@@ -605,6 +632,7 @@ pub fn run() {
                     let mut prev_ab = poll_audio_and_brightness();
                     let mut prev_clip = read_clipboard_sequence();
                     let mut kb_poller = KeyboardHudPoller::default();
+                    let mut session_poller = SessionHudPoller::default();
                     let mut tick = 0u32;
 
                     while running_for_hud.load(Ordering::SeqCst) {
@@ -614,6 +642,13 @@ pub fn run() {
                         // Fast 28Hz Keyboard HUD polling (CapsLock, Input Language, Arrow Keys)
                         for kb_ev in kb_poller.poll() {
                             let _ = hud_handle.emit("isla://hud-event", &kb_ev);
+                        }
+
+                        // ~2Hz Windows Lock / Unlock / Wake-from-Sleep "Welcome to iSla" watcher
+                        if tick % 14 == 0 {
+                            if let Some(session_ev) = session_poller.poll() {
+                                let _ = hud_handle.emit("isla://hud-event", &session_ev);
+                            }
                         }
 
                         // ~14Hz Volume, Mute, Brightness & Clipboard polling
@@ -707,6 +742,9 @@ pub fn run() {
             save_google_oauth_client,
             start_google_sign_in,
             sign_out_google,
+            sync_google_now,
+            open_external_url,
+            trigger_welcome_hud,
             quit_isla,
         ])
         .run(tauri::generate_context!())

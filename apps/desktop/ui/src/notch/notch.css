@@ -264,6 +264,13 @@
   border-radius: var(--notch-copy-r);
 }
 
+.isla-notch-cluster[data-state="hud_welcome"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_welcome"] .isla-pill-content {
+  width: var(--notch-welcome-w);
+  height: var(--notch-welcome-h);
+  border-radius: var(--notch-welcome-r);
+}
+
 .isla-notch-cluster[data-state="launcher"] .isla-pill-shape,
 .isla-notch-cluster[data-state="launcher"] .isla-pill-content {
   width: var(--notch-launcher-w);
@@ -1709,6 +1716,107 @@
   justify-content: space-between;
   cursor: default;
   animation: islaPureFade 190ms var(--ease-fade);
+}
+
+/* ============================================================================
+   1:1 Welcome to iSla Startup / Unlock / Lock Bloom Pill (`hud_welcome`)
+   ============================================================================ */
+.isla-welcome-hud {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-welcome-w);
+  height: var(--notch-welcome-h);
+  padding: 0 20px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: default;
+  animation: islaWelcomeReveal 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes islaWelcomeReveal {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.88);
+    filter: blur(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+    filter: blur(0px);
+  }
+}
+
+.isla-welcome-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.isla-welcome-emblem {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  object-fit: cover;
+  flex-shrink: 0;
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.16);
+}
+
+.isla-welcome-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.isla-welcome-title {
+  font-size: 16.5px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  background: linear-gradient(
+    110deg,
+    #ffffff 20%,
+    #a8d4ff 48%,
+    #ffffff 74%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: islaWelcomeShimmer 2.4s ease-in-out infinite;
+}
+
+@keyframes islaWelcomeShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.isla-welcome-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(235, 235, 245, 0.54);
+}
+
+.isla-welcome-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: #30d158;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.isla-welcome-badge.is-lock {
+  color: #ff9f0a;
 }
 
 .isla-battery-hud-left {

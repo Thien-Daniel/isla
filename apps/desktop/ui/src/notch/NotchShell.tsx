@@ -178,6 +178,7 @@ type ExpandedOverlay =
   | "hud_wifi"
   | "hud_charging"
   | "hud_low_battery"
+  | "hud_welcome"
   | "launcher";
 
 export function NotchShell() {
@@ -223,6 +224,7 @@ export function NotchShell() {
   const [activeArrow, setActiveArrow] = createSignal<ArrowDirection>("right");
   const [arrowWinSnap, setArrowWinSnap] = createSignal<boolean>(false);
   const [arrowSnapZone, setArrowSnapZone] = createSignal<WindowSnapZone>("left_half");
+  const [welcomeReason, setWelcomeReason] = createSignal<"startup" | "unlock" | "lock">("startup");
   const [copyPreview, setCopyPreview] = createSignal("Nội dung sao chép");
   const [copyIsItalic, setCopyIsItalic] = createSignal(false);
   const [isScrubbing, setIsScrubbing] = createSignal(false);
@@ -326,6 +328,7 @@ export function NotchShell() {
     if (expanded === "hud_wifi") return "hud_wifi";
     if (expanded === "hud_charging") return "hud_charging";
     if (expanded === "hud_low_battery") return "hud_low_battery";
+    if (expanded === "hud_welcome") return "hud_welcome";
     if (expanded === "launcher") return "launcher";
     return underlyingCompactState();
   });
@@ -783,8 +786,17 @@ export function NotchShell() {
           setArrowSnapZone(ev.snap_zone ?? fallback);
         }
         triggerSquishBloom("hud_arrows", isSnap ? 1700 : 1450);
+      } else if (ev.kind === "session_welcome") {
+        setWelcomeReason(ev.reason);
+        triggerSquishBloom("hud_welcome", ev.reason === "lock" ? 2600 : 3400);
       }
     };
+
+    // Greeting bloom "Welcome to iSla" right when iSla launches
+    const startupWelcomeTimer = window.setTimeout(() => {
+      setWelcomeReason("startup");
+      triggerSquishBloom("hud_welcome", 3300);
+    }, 550);
 
     invoke<LiveOsSnapshot>("get_live_state").then(applySnapshot).catch(() => {});
 
@@ -816,6 +828,7 @@ export function NotchShell() {
       .catch(() => {});
 
     onCleanup(() => {
+      window.clearTimeout(startupWelcomeTimer);
       window.clearTimeout(btToastTimer);
       window.clearTimeout(callToastTimer);
       window.clearTimeout(privacyToastTimer);
@@ -1590,6 +1603,30 @@ export function NotchShell() {
                     Settings
                   </button>
                 </div>
+              </div>
+            </Show>
+
+            {/* 1:1 Welcome to iSla Startup / Unlock / Lock Bloom Pill */}
+            <Show when={visualState() === "hud_welcome"}>
+              <div class="isla-welcome-hud" onClick={() => collapseExpanded()}>
+                <div class="isla-welcome-left">
+                  <img class="isla-welcome-emblem" src={DEFAULT_ARTWORK} alt="iSla" />
+                  <div class="isla-welcome-meta">
+                    <span class="isla-welcome-title">Welcome to iSla</span>
+                    <span class="isla-welcome-sub">
+                      {welcomeReason() === "unlock"
+                        ? "Chào mừng trở lại"
+                        : welcomeReason() === "lock"
+                          ? "Khóa phiên làm việc"
+                          : "Dynamic Island đã sẵn sàng"}
+                    </span>
+                  </div>
+                </div>
+                <span
+                  class={`isla-welcome-badge ${welcomeReason() === "lock" ? "is-lock" : ""}`}
+                >
+                  {welcomeReason() === "lock" ? "🔒" : "✦"}
+                </span>
               </div>
             </Show>
 

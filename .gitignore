@@ -1,6 +1,8 @@
 # Rust
 /target
 **/target
+/dist-release
+*.exe
 Cargo.lock
 **/*.rs.bk
 

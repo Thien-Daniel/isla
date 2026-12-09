@@ -515,3 +515,221 @@ pub async fn run_google_pkce_sign_in() -> Result<AccountProfile, AuthError> {
 
     Ok(profile)
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncedCalendarEvent {
+    pub id: String,
+    pub title: String,
+    pub date: String,
+    pub start_hour: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncedTaskItem {
+    pub id: String,
+    pub text: String,
+    pub done: bool,
+    pub due_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoogleSyncSnapshot {
+    pub profile: AccountProfile,
+    pub calendar_events: Vec<SyncedCalendarEvent>,
+    pub tasks: Vec<SyncedTaskItem>,
+    pub synced_at: DateTime<Utc>,
+}
+
+async fn ensure_fresh_access_token(http: &reqwest::Client) -> Result<String, AuthError> {
+    let mut bundle = OsKeyringVault
+        .load_tokens(KEY_TOKENS)?
+        .ok_or(AuthError::NotSignedIn)?;
+
+    if bundle.expires_at > Utc::now() + chrono::Duration::seconds(90) {
+        return Ok(bundle.access_token);
+    }
+
+    let refresh_tok = bundle
+        .refresh_token
+        .clone()
+        .ok_or_else(|| AuthError::OAuthFlowFailed("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.".into()))?;
+    let cfg = GoogleOAuthConfig::load_active()?;
+
+    let mut body_parts = vec![
+        format!("client_id={}", percent_encode(&cfg.client_id)),
+        format!("refresh_token={}", percent_encode(&refresh_tok)),
+        "grant_type=refresh_token".to_string(),
+    ];
+    if let Some(sec) = cfg.client_secret {
+        body_parts.push(format!("client_secret={}", percent_encode(&sec)));
+    }
+
+    let res = http
+        .post("https://oauth2.googleapis.com/token")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(body_parts.join("&"))
+        .send()
+        .await
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    if !res.status().is_success() {
+        return Err(AuthError::OAuthFlowFailed("Không thể làm mới token Google.".into()));
+    }
+    let tok: GoogleTokenResponse = res
+        .json()
+        .await
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    bundle.access_token = tok.access_token.clone();
+    if let Some(new_ref) = tok.refresh_token {
+        bundle.refresh_token = Some(new_ref);
+    }
+    bundle.expires_at = Utc::now() + chrono::Duration::seconds(tok.expires_in.unwrap_or(3600));
+    OsKeyringVault.save_tokens(KEY_TOKENS, &bundle)?;
+    Ok(bundle.access_token)
+}
+
+/// Syncs Google Profile, upcoming Google Calendar events, and Google Tasks using the
+/// OS-Keyring protected OAuth 2.0 token (with automatic refresh token renewal).
+pub async fn sync_google_workspace_data() -> Result<GoogleSyncSnapshot, AuthError> {
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    let access_token = ensure_fresh_access_token(&http).await?;
+    let mut profile = load_saved_google_profile().ok_or(AuthError::NotSignedIn)?;
+
+    // 1. Refresh Google profile (display name & avatar)
+    if let Ok(info_res) = http
+        .get("https://openidconnect.googleapis.com/v1/userinfo")
+        .bearer_auth(&access_token)
+        .send()
+        .await
+    {
+        if let Ok(info) = info_res.json::<GoogleUserInfo>().await {
+            if let Some(name) = info.name.filter(|s| !s.trim().is_empty()) {
+                profile.display_name = name;
+            }
+            if let Some(email) = info.email {
+                profile.email = email;
+            }
+            if let Some(pic) = info.picture {
+                if let Ok(img_resp) = http.get(&pic).send().await {
+                    if img_resp.status().is_success() {
+                        let mime = img_resp
+                            .headers()
+                            .get(reqwest::header::CONTENT_TYPE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("image/jpeg")
+                            .to_string();
+                        if let Ok(bytes) = img_resp.bytes().await {
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                            profile.avatar_url = Some(format!("data:{mime};base64,{b64}"));
+                        }
+                    }
+                }
+            }
+            if let Ok(json) = serde_json::to_string(&profile) {
+                let _ = OsKeyringVault::set_secret(KEY_PROFILE, &json);
+            }
+        }
+    }
+
+    // 2. Fetch upcoming Google Calendar events
+    let mut calendar_events = Vec::new();
+    let time_min = (Utc::now() - chrono::Duration::days(14)).to_rfc3339();
+    let cal_url = format!(
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=40&singleEvents=true&orderBy=startTime&timeMin={}",
+        percent_encode(&time_min)
+    );
+    if let Ok(resp) = http.get(&cal_url).bearer_auth(&access_token).send().await {
+        if resp.status().is_success() {
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
+                    for it in items {
+                        let id = it
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let title = it
+                            .get("summary")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("(Không tiêu đề)")
+                            .to_string();
+                        let start_obj = it.get("start");
+                        let dt_str = start_obj
+                            .and_then(|s| s.get("dateTime").or_else(|| s.get("date")))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        if dt_str.len() >= 10 {
+                            let date = dt_str[..10].to_string();
+                            let start_hour = if dt_str.len() >= 13 {
+                                dt_str[11..13].parse::<u32>().ok()
+                            } else {
+                                None
+                            };
+                            calendar_events.push(SyncedCalendarEvent {
+                                id: format!("gcal-{id}"),
+                                title,
+                                date,
+                                start_hour,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Fetch Google Tasks
+    let mut tasks = Vec::new();
+    if let Ok(resp) = http
+        .get("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?maxResults=50&showCompleted=true")
+        .bearer_auth(&access_token)
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
+                    for it in items {
+                        let id = it
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let text = it
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let done = it.get("status").and_then(|v| v.as_str()) == Some("completed");
+                        let due_date = it
+                            .get("due")
+                            .and_then(|v| v.as_str())
+                            .and_then(|s| (s.len() >= 10).then(|| s[..10].to_string()));
+                        tasks.push(SyncedTaskItem {
+                            id: format!("gtask-{id}"),
+                            text,
+                            done,
+                            due_date,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(GoogleSyncSnapshot {
+        profile,
+        calendar_events,
+        tasks,
+        synced_at: Utc::now(),
+    })
+}

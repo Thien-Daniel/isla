@@ -33,6 +33,13 @@ interface GoogleAuthStatus {
   client_id_hint: string | null;
 }
 
+interface GoogleSyncSnapshot {
+  profile: AccountProfile;
+  calendar_events: Array<{ id: string; title: string; date: string; start_hour?: number | null }>;
+  tasks: Array<{ id: string; text: string; done: boolean; due_date?: string | null }>;
+  synced_at: string;
+}
+
 type SettingsTab =
   | "account"
   | "notch"
@@ -163,7 +170,10 @@ export function SettingsApp() {
   const [clientSecretInput, setClientSecretInput] = createSignal<string>("");
   const [showClientSetup, setShowClientSetup] = createSignal<boolean>(false);
   const [authBusy, setAuthBusy] = createSignal<boolean>(false);
+  const [syncBusy, setSyncBusy] = createSignal<boolean>(false);
+  const [lastSyncInfo, setLastSyncInfo] = createSignal<string>("");
   const [authMsg, setAuthMsg] = createSignal<{ kind: "ok" | "err"; text: string } | null>(null);
+  let jsonFileInputRef: HTMLInputElement | undefined;
 
   const activeTab = createMemo<SettingsTab>(() => historyStack()[historyIdx()] ?? "notch");
 
@@ -291,9 +301,115 @@ export function SettingsApp() {
     try {
       const next = await invoke<GoogleAuthStatus>("sign_out_google");
       setAuthStatus(next);
+      setLastSyncInfo("");
       setAuthMsg({ kind: "ok", text: "Đã đăng xuất và xóa token khỏi Windows Credential Manager." });
     } catch (err) {
       setAuthMsg({ kind: "err", text: String(err) });
+    }
+  }
+
+  async function handleGoogleSyncNow() {
+    if (!IS_TAURI) return;
+    setSyncBusy(true);
+    setAuthMsg(null);
+    try {
+      const snap = await invoke<GoogleSyncSnapshot>("sync_google_now");
+      setAuthStatus((prev) => ({ ...prev, profile: snap.profile }));
+
+      // Merge Google Calendar events into local Calendar storage
+      try {
+        const rawCal = localStorage.getItem("isla.calendar.events.v2");
+        const existingCal = rawCal ? (JSON.parse(rawCal) as Array<{ id: string }>) : [];
+        const nonGoogleCal = existingCal.filter((e) => !e.id.startsWith("gcal-"));
+        const mergedCal = [
+          ...nonGoogleCal,
+          ...snap.calendar_events.map((e) => ({
+            id: e.id,
+            title: e.title,
+            date: e.date,
+            startHour: e.start_hour ?? undefined,
+            categoryId: "work",
+          })),
+        ];
+        localStorage.setItem("isla.calendar.events.v2", JSON.stringify(mergedCal));
+      } catch {}
+
+      // Merge Google Tasks into local Reminders storage
+      try {
+        const rawRem = localStorage.getItem("isla.reminders.items.v2");
+        const existingRem = rawRem ? (JSON.parse(rawRem) as Array<{ id: string }>) : [];
+        const nonGoogleRem = existingRem.filter((t) => !t.id.startsWith("gtask-"));
+        const mergedRem = [
+          ...nonGoogleRem,
+          ...snap.tasks.map((t) => ({
+            id: t.id,
+            listId: "default",
+            text: t.text,
+            done: t.done,
+            flagged: false,
+            dueDate: t.due_date ?? undefined,
+          })),
+        ];
+        localStorage.setItem("isla.reminders.items.v2", JSON.stringify(mergedRem));
+      } catch {}
+
+      const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      setLastSyncInfo(
+        `Đã đồng bộ lúc ${timeStr} (${snap.calendar_events.length} sự kiện Lịch · ${snap.tasks.length} Lời nhắc)`
+      );
+      setAuthMsg({ kind: "ok", text: "Đồng bộ Google Calendar, Tasks & Hồ sơ thành công!" });
+    } catch (err) {
+      setAuthMsg({ kind: "err", text: String(err) });
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleImportGoogleJson(e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt) as {
+        installed?: { client_id?: string; client_secret?: string };
+        web?: { client_id?: string; client_secret?: string };
+      };
+      const block = parsed.installed ?? parsed.web;
+      if (!block?.client_id) {
+        setAuthMsg({ kind: "err", text: "Tệp JSON không đúng định dạng Google OAuth Client." });
+        return;
+      }
+      setClientIdInput(block.client_id);
+      setClientSecretInput(block.client_secret ?? "");
+      if (IS_TAURI) {
+        const next = await invoke<GoogleAuthStatus>("save_google_oauth_client", {
+          clientId: block.client_id.trim(),
+          clientSecret: block.client_secret?.trim() || null,
+        });
+        setAuthStatus(next);
+        setShowClientSetup(false);
+        setAuthMsg({
+          kind: "ok",
+          text: "Đã nhập thành công tệp JSON vào Windows Credential Manager — sẵn sàng bấm Đăng nhập bằng Google!",
+        });
+      }
+    } catch (err) {
+      setAuthMsg({ kind: "err", text: `Không thể đọc tệp JSON: ${String(err)}` });
+    }
+  }
+
+  function openCloudConsole() {
+    const url = "https://console.cloud.google.com/apis/credentials";
+    if (IS_TAURI) {
+      void invoke("open_external_url", { url }).catch(() => {});
+    } else {
+      window.open(url, "_blank");
+    }
+  }
+
+  function previewWelcomeHud() {
+    if (IS_TAURI) {
+      void invoke("trigger_welcome_hud", { reason: "unlock" }).catch(() => {});
     }
   }
 
@@ -454,12 +570,21 @@ export function SettingsApp() {
                       </button>
                     }
                   >
-                    <button
-                      class="set-pill-btn is-danger"
-                      onClick={() => void handleGoogleSignOut()}
-                    >
-                      Đăng xuất
-                    </button>
+                    <div style={{ display: "flex", gap: "8px", "flex-shrink": 0 }}>
+                      <button
+                        class="set-pill-btn is-blue"
+                        disabled={syncBusy()}
+                        onClick={() => void handleGoogleSyncNow()}
+                      >
+                        {syncBusy() ? "Đang đồng bộ..." : "Đồng bộ ngay"}
+                      </button>
+                      <button
+                        class="set-pill-btn is-danger"
+                        onClick={() => void handleGoogleSignOut()}
+                      >
+                        Đăng xuất
+                      </button>
+                    </div>
                   </Show>
                 </div>
 
@@ -472,19 +597,34 @@ export function SettingsApp() {
                       />
                       <span>
                         {authStatus().profile
-                          ? "Đã kết nối · Token bảo vệ trong Windows Credential Manager"
+                          ? lastSyncInfo() || "Đã kết nối · Token bảo vệ trong Windows Credential Manager"
                           : authStatus().has_client_id
                             ? `Sẵn sàng đăng nhập (Client ID: ${authStatus().client_id_hint})`
                             : "Chưa cấu hình Google Desktop Client ID"}
                       </span>
                     </div>
                   </div>
-                  <button
-                    class="set-pill-btn"
-                    onClick={() => setShowClientSetup(!showClientSetup())}
-                  >
-                    {showClientSetup() ? "Đóng cấu hình" : "Cấu hình OAuth..."}
-                  </button>
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    <input
+                      ref={jsonFileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      style={{ display: "none" }}
+                      onChange={(e) => void handleImportGoogleJson(e)}
+                    />
+                    <button
+                      class="set-pill-btn"
+                      onClick={() => jsonFileInputRef?.click()}
+                    >
+                      Nhập tệp JSON
+                    </button>
+                    <button
+                      class="set-pill-btn"
+                      onClick={() => setShowClientSetup(!showClientSetup())}
+                    >
+                      {showClientSetup() ? "Ẩn" : "Cấu hình..."}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -498,14 +638,22 @@ export function SettingsApp() {
                 )}
               </Show>
 
-              <Show when={showClientSetup()}>
-                <div class="set-group-title">Cấu hình Google OAuth 2.0 Desktop (PKCE)</div>
+              <Show when={showClientSetup() || (!authStatus().has_client_id && !authStatus().profile)}>
+                <div class="set-group-title">Thiết lập nhanh Google OAuth 2.0 Desktop (3 bước)</div>
                 <form class="set-card" onSubmit={(e) => void handleSaveGoogleClient(e)}>
-                  <div class="set-row" style={{ "flex-direction": "column", "align-items": "stretch" }}>
-                    <div class="set-row-title">Google OAuth Client ID (Desktop App)</div>
-                    <div class="set-row-sub">
-                      Tạo tại Google Cloud Console → Credentials → OAuth Client ID (Desktop app). Lưu an toàn trong Windows Credential Manager, không ghi vào mã nguồn.
+                  <div class="set-row">
+                    <div class="set-row-meta">
+                      <div class="set-row-title">Bước 1: Tạo OAuth Client ID (Desktop app)</div>
+                      <div class="set-row-sub">
+                        Mở Google Cloud Console → Credentials → Create OAuth Client ID (Desktop app) rồi tải file JSON hoặc copy Client ID.
+                      </div>
                     </div>
+                    <button type="button" class="set-pill-btn" onClick={openCloudConsole}>
+                      Mở Google Cloud ↗
+                    </button>
+                  </div>
+                  <div class="set-row" style={{ "flex-direction": "column", "align-items": "stretch" }}>
+                    <div class="set-row-title">Bước 2: Nhập Client ID (hoặc bấm "Nhập tệp JSON" ở trên)</div>
                     <input
                       class="set-input"
                       placeholder="xxxx.apps.googleusercontent.com"
@@ -518,14 +666,14 @@ export function SettingsApp() {
                     <input
                       class="set-input"
                       type="password"
-                      placeholder="GOCSPX-... (nếu Google Cloud yêu cầu)"
+                      placeholder="GOCSPX-... (lưu mã hóa trong Windows Credential Manager)"
                       value={clientSecretInput()}
                       onInput={(e) => setClientSecretInput(e.currentTarget.value)}
                     />
                   </div>
                   <div class="set-row" style={{ "justify-content": "flex-end" }}>
                     <button type="submit" class="set-pill-btn is-blue">
-                      Lưu cấu hình bảo mật
+                      Lưu vào Windows Credential Manager
                     </button>
                   </div>
                 </form>
@@ -580,7 +728,9 @@ export function SettingsApp() {
                       <span>Đang hoạt động</span>
                     </div>
                   </div>
-                  <span style={{ opacity: 0.6, "font-size": "12px" }}>Chuột phải để mở Dock</span>
+                  <button class="set-pill-btn" onClick={previewWelcomeHud}>
+                    Thử Welcome to iSla
+                  </button>
                 </div>
               </div>
 
