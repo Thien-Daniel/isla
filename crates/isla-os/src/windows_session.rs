@@ -5,9 +5,11 @@
 //! Notch can gracefully display **"Welcome to iSla"** on lock, unlock, and resume!
 
 use std::time::{Instant, SystemTime};
-use windows::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop};
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, OpenInputDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS,
+};
 
-const DESKTOP_READOBJECTS_FLAG: u32 = 0x0001;
+const DESKTOP_READOBJECTS_FLAG: DESKTOP_ACCESS_FLAGS = DESKTOP_ACCESS_FLAGS(0x0001);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionTransition {
@@ -36,7 +38,7 @@ impl Default for SessionStatePoller {
 
 fn is_workstation_locked() -> bool {
     unsafe {
-        match OpenInputDesktop(0, false, DESKTOP_READOBJECTS_FLAG) {
+        match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS_FLAG) {
             Ok(hdesk) => {
                 let _ = CloseDesktop(hdesk);
                 false
