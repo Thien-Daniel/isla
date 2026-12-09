@@ -696,6 +696,89 @@ export function BlurMorphDigits(props: { value: string; class?: string }) {
   );
 }
 
+/* ============================================================================
+   1:1 Arrow Keys Navigation Icons (Curved Left, Straight Up, Straight Down, Curved Right)
+   ============================================================================ */
+export function ArrowHudLeftIcon() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <path
+        d="M11.5 7.5L5.2 13.5L11.5 19.5"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M5.8 13.5H17.2C20.2 13.5 22.4 15.7 22.4 18.7V21.2"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+    </svg>
+  );
+}
+
+export function ArrowHudUpIcon() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <path
+        d="M7.5 12.2L14 5.7L20.5 12.2"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M14 6.4V22.3"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+    </svg>
+  );
+}
+
+export function ArrowHudDownIcon() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <path
+        d="M7.5 15.8L14 22.3L20.5 15.8"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M14 21.6V5.7"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+    </svg>
+  );
+}
+
+export function ArrowHudRightIcon() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <path
+        d="M16.5 7.5L22.8 13.5L16.5 19.5"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M22.2 13.5H10.8C7.8 13.5 5.6 15.7 5.6 18.7V21.2"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+      />
+    </svg>
+  );
+}
+
 /** 1:1 Orange Airplane icon for Airplane Mode HUD. */
 export function AirplaneIcon() {
   return (

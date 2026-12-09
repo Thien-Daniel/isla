@@ -13,8 +13,8 @@
 use core::ffi::c_void;
 use std::mem::size_of;
 use std::sync::OnceLock;
-use windows::core::w;
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::core::{w, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED,
 };
@@ -25,6 +25,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
 };
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{
@@ -33,12 +36,12 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, IsIconic, IsWindowVisible,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
-    GWL_STYLE, GW_OWNER, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_HWNDPARENT,
+    GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::{NotchHitBounds, OverlayTickResult};
@@ -204,12 +207,14 @@ pub fn tick_overlay_cursor(
             };
         }
 
-        // Re-purge shell tab shortly after WebView2 finishes loading (ticks 15 and 60)
-        if *tick_counter == 15 || *tick_counter == 60 {
+        // Re-purge shell tab shortly after WebView2 finishes loading (ticks 15, 60, and periodically)
+        if *tick_counter == 15 || *tick_counter == 60 || (*tick_counter % 200 == 0) {
             enforce_stealth_styles(hwnd, currently_passthrough);
             delete_shell_tab(hwnd);
         }
 
+        // Check if Win+D or Alt+Tab shell pushed us down / minimized us
+        let desktop_or_shell_fg = is_desktop_or_shell_foreground();
         if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             enforce_stealth_styles(hwnd, currently_passthrough);
@@ -223,7 +228,7 @@ pub fn tick_overlay_cursor(
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
             delete_shell_tab(hwnd);
-        } else if is_desktop_shell_foreground() || (*tick_counter % 12 == 0) {
+        } else if desktop_or_shell_fg || (*tick_counter % 6 == 0) {
             enforce_stealth_styles(hwnd, currently_passthrough);
             let _ = SetWindowPos(
                 hwnd,
@@ -284,7 +289,7 @@ pub fn tick_overlay_cursor(
 /// Detects true fullscreen video playback (YouTube, Netflix, VLC, browser F11),
 /// slide presentations (PowerPoint Slide Show, Presentation Mode), and fullscreen Direct3D apps
 /// on the Notch's monitor — while strictly ignoring Desktop (`Progman`/`WorkerW`), Taskbar,
-/// WacOS shell overlays, and normal maximized windows!
+/// Alt+Tab / Task Switcher, WacOS shell/Mission Control overlays, and normal maximized windows!
 unsafe fn is_fullscreen_video_or_presentation(notch_hwnd: HWND) -> bool {
     let fg = GetForegroundWindow();
     if fg.0.is_null() || fg == notch_hwnd {
@@ -299,16 +304,16 @@ unsafe fn is_fullscreen_video_or_presentation(notch_hwnd: HWND) -> bool {
         String::new()
     };
 
-    // Never hide for Desktop, Windows Taskbar, Start Menu, or third-party desktop shells
-    if class_name == "WorkerW"
-        || class_name == "Progman"
-        || class_name == "Shell_TrayWnd"
-        || class_name == "Shell_SecondaryTrayWnd"
-        || class_name == "MultitaskingViewFrame"
-        || class_name == "TaskListThumbnailWnd"
-        || class_name.starts_with("WacOS")
-    {
+    // 1. Never hide for Desktop, Windows Taskbar, Alt+Tab Switcher, Start Menu, or Shell overlays
+    if is_ignored_shell_class(&class_name) {
         return false;
+    }
+
+    // 2. Never hide for Windows Shell processes, WacOS Shell / Mission Control / Alt+Tab, or iSla itself!
+    if let Some(exe) = hwnd_exe_basename(fg) {
+        if is_ignored_shell_exe(&exe) {
+            return false;
+        }
     }
 
     // Check if foreground window is on the same monitor as our Notch
@@ -318,18 +323,17 @@ unsafe fn is_fullscreen_video_or_presentation(notch_hwnd: HWND) -> bool {
         return false;
     }
 
-    // 1. Official Windows Shell Presentation / D3D Fullscreen Notification State
+    // 3. Official Windows Shell Presentation / D3D Fullscreen Notification State
     if let Ok(state) = SHQueryUserNotificationState() {
         if state == QUNS_PRESENTATION_MODE || state == QUNS_RUNNING_D3D_FULL_SCREEN {
             return true;
         }
-        // PowerPoint Slide Show window class (`screenClass`) or full-screen `QUNS_BUSY`
         if state == QUNS_BUSY && class_name == "screenClass" {
             return true;
         }
     }
 
-    // 2. PowerPoint / Keynote / Browser HTML5 Fullscreen Video / VLC / F11 geometry check
+    // 4. PowerPoint / Browser HTML5 Fullscreen Video / VLC / F11 geometry check
     let mut mon_info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -353,13 +357,10 @@ unsafe fn is_fullscreen_video_or_presentation(notch_hwnd: HWND) -> bool {
         return false;
     }
 
-    // PowerPoint Slide Show always uses `screenClass`
     if class_name == "screenClass" {
         return true;
     }
 
-    // True fullscreen videos (YouTube/Netflix/Chrome/Edge/Firefox/VLC/MPC) & F11 strip WS_CAPTION
-    // (or cover the entire monitor including taskbar/menubar area when normal maximized stops at rcWork)
     let style = GetWindowLongPtrW(fg, GWL_STYLE);
     let has_caption = (style & (WS_CAPTION.0 as isize)) == (WS_CAPTION.0 as isize);
     let has_thickframe = (style & (WS_THICKFRAME.0 as isize)) != 0;
@@ -367,16 +368,79 @@ unsafe fn is_fullscreen_video_or_presentation(notch_hwnd: HWND) -> bool {
     !has_caption || !has_thickframe
 }
 
-unsafe fn is_desktop_shell_foreground() -> bool {
+fn is_ignored_shell_class(class_name: &str) -> bool {
+    let lower = class_name.to_lowercase();
+    class_name == "WorkerW"
+        || class_name == "Progman"
+        || class_name == "Shell_TrayWnd"
+        || class_name == "Shell_SecondaryTrayWnd"
+        || class_name == "MultitaskingViewFrame"
+        || class_name == "TaskListThumbnailWnd"
+        || class_name == "XamlExplorerHostIslandWindow"
+        || class_name == "Windows.UI.Core.CoreWindow"
+        || class_name == "ForegroundStaging"
+        || lower.contains("wacos")
+        || lower.contains("taskswitch")
+        || lower.contains("alttab")
+}
+
+fn is_ignored_shell_exe(exe: &str) -> bool {
+    exe == "explorer.exe"
+        || exe == "shellexperiencehost.exe"
+        || exe == "startmenuexperiencehost.exe"
+        || exe == "searchhost.exe"
+        || exe == "searchapp.exe"
+        || exe == "lockapp.exe"
+        || exe == "dwm.exe"
+        || exe == "isla.exe"
+        || exe == "isla-desktop.exe"
+        || exe.contains("wacos")
+        || exe.contains("mydock")
+        || exe.contains("seelen")
+}
+
+unsafe fn hwnd_exe_basename(hwnd: HWND) -> Option<String> {
+    let mut pid = 0u32;
+    let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 {
+        return None;
+    }
+    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let mut buf = [0u16; 512];
+    let mut size = buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(
+        handle,
+        PROCESS_NAME_FORMAT(0),
+        PWSTR(buf.as_mut_ptr()),
+        &mut size,
+    )
+    .is_ok();
+    let _ = CloseHandle(handle);
+    if !ok || size == 0 {
+        return None;
+    }
+    let full = String::from_utf16_lossy(&buf[..size as usize]);
+    let base = full.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+    Some(base)
+}
+
+unsafe fn is_desktop_or_shell_foreground() -> bool {
     let fg = GetForegroundWindow();
     if fg.0.is_null() {
-        return false;
+        return true;
     }
-    let mut class_buf = [0u16; 32];
+    let mut class_buf = [0u16; 64];
     let len = GetClassNameW(fg, &mut class_buf);
-    if len <= 0 {
-        return false;
+    if len > 0 {
+        let name = String::from_utf16_lossy(&class_buf[..len as usize]);
+        if is_ignored_shell_class(&name) {
+            return true;
+        }
     }
-    let name = String::from_utf16_lossy(&class_buf[..len as usize]);
-    name == "WorkerW" || name == "Progman" || name == "Shell_TrayWnd"
+    if let Some(exe) = hwnd_exe_basename(fg) {
+        if is_ignored_shell_exe(&exe) {
+            return true;
+        }
+    }
+    false
 }

@@ -4,6 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 import {
   AirPlayIcon,
   AirplaneIcon,
+  ArrowHudDownIcon,
+  ArrowHudLeftIcon,
+  ArrowHudRightIcon,
+  ArrowHudUpIcon,
   AudioWaveform,
   BatteryCapsuleBadge,
   BatteryRing,
@@ -38,6 +42,7 @@ import {
   VolumeSpeakerIcon,
 } from "./icons";
 import {
+  ArrowDirection,
   BatteryStatusSnapshot,
   BluetoothAudioSnapshot,
   LiveOsSnapshot,
@@ -138,6 +143,9 @@ type ExpandedOverlay =
   | "hud_brightness"
   | "hud_silent"
   | "hud_copy"
+  | "hud_capslock"
+  | "hud_language"
+  | "hud_arrows"
   | "hud_airplane"
   | "hud_wifi"
   | "hud_charging"
@@ -181,6 +189,10 @@ export function NotchShell() {
   const [volumePct, setVolumePct] = createSignal(80);
   const [brightnessPct, setBrightnessPct] = createSignal(80);
   const [isMuted, setIsMuted] = createSignal(false);
+  const [capsLockOn, setCapsLockOn] = createSignal(false);
+  const [langCode, setLangCode] = createSignal("EN");
+  const [langName, setLangName] = createSignal("English");
+  const [activeArrow, setActiveArrow] = createSignal<ArrowDirection>("right");
   const [copyPreview, setCopyPreview] = createSignal("Nội dung sao chép");
   const [copyIsItalic, setCopyIsItalic] = createSignal(false);
   const [isScrubbing, setIsScrubbing] = createSignal(false);
@@ -277,6 +289,9 @@ export function NotchShell() {
     if (expanded === "hud_brightness") return "hud_brightness";
     if (expanded === "hud_silent") return "hud_silent";
     if (expanded === "hud_copy") return "hud_copy";
+    if (expanded === "hud_capslock") return "hud_capslock";
+    if (expanded === "hud_language") return "hud_language";
+    if (expanded === "hud_arrows") return "hud_arrows";
     if (expanded === "hud_airplane") return "hud_airplane";
     if (expanded === "hud_wifi") return "hud_wifi";
     if (expanded === "hud_charging") return "hud_charging";
@@ -284,6 +299,17 @@ export function NotchShell() {
     if (expanded === "launcher") return "launcher";
     return underlyingCompactState();
   });
+
+  function isSameSizeStandardHud(target: ExpandedOverlay): boolean {
+    return (
+      target === "hud_volume" ||
+      target === "hud_brightness" ||
+      target === "hud_silent" ||
+      target === "hud_capslock" ||
+      target === "hud_language" ||
+      target === "hud_arrows"
+    );
+  }
 
   function hasAdjacentSideBubble(state: NotchVisualState): boolean {
     return (
@@ -363,11 +389,7 @@ export function NotchShell() {
     const curExpanded = expandedTarget();
     const curCompact = underlyingCompactState();
 
-    const sameSizeHudGroup =
-      (target === "hud_volume" || target === "hud_brightness" || target === "hud_silent") &&
-      (curExpanded === "hud_volume" ||
-        curExpanded === "hud_brightness" ||
-        curExpanded === "hud_silent");
+    const sameSizeHudGroup = isSameSizeStandardHud(target) && isSameSizeStandardHud(curExpanded);
 
     if ((curExpanded === target || sameSizeHudGroup) && !squishing() && !collapsingStage1()) {
       setExpandedTarget(target);
@@ -426,11 +448,7 @@ export function NotchShell() {
     window.clearTimeout(hudDismissTimer);
 
     const curExpanded = expandedTarget();
-    const sameSizeHudGroup =
-      (target === "hud_volume" || target === "hud_brightness" || target === "hud_silent") &&
-      (curExpanded === "hud_volume" ||
-        curExpanded === "hud_brightness" ||
-        curExpanded === "hud_silent");
+    const sameSizeHudGroup = isSameSizeStandardHud(target) && isSameSizeStandardHud(curExpanded);
 
     if ((curExpanded === target || sameSizeHudGroup) && !squishing() && !collapsingStage1()) {
       setExpandedTarget(target);
@@ -712,6 +730,16 @@ export function NotchShell() {
         setCopyPreview(ev.preview || "Tệp tin");
         setCopyIsItalic(Boolean(ev.is_italic_kind));
         triggerSquishBloom("hud_copy", 2100);
+      } else if (ev.kind === "caps_lock") {
+        setCapsLockOn(ev.on);
+        triggerSquishBloom("hud_capslock", 2100);
+      } else if (ev.kind === "language") {
+        setLangCode(ev.code);
+        setLangName(ev.name);
+        triggerSquishBloom("hud_language", 2100);
+      } else if (ev.kind === "arrow_key") {
+        setActiveArrow(ev.direction);
+        triggerSquishBloom("hud_arrows", 1450);
       }
     };
 
@@ -909,6 +937,9 @@ export function NotchShell() {
       state === "hud_wifi" ||
       state === "hud_charging" ||
       state === "hud_low_battery" ||
+      state === "hud_capslock" ||
+      state === "hud_language" ||
+      state === "hud_arrows" ||
       state === "hud_copy" ||
       state === "launcher"
     ) {
@@ -1297,6 +1328,71 @@ export function NotchShell() {
                 <button class="isla-hud-silent-btn" onClick={handleToggleSilent}>
                   {isMuted() ? "Unmute" : "Mute"}
                 </button>
+              </div>
+            </Show>
+
+            {/* 1:1 CapLock ON / OFF HUD */}
+            <Show when={visualState() === "hud_capslock"}>
+              <div class="isla-hud-silent-card" onClick={(e) => e.stopPropagation()}>
+                <div class="isla-hud-silent-left">
+                  <span class="isla-capslock-glyph">{capsLockOn() ? "A" : "a"}</span>
+                  <div class="isla-hud-silent-meta">
+                    <span class="isla-hud-silent-label">CapLock</span>
+                    <span class="isla-hud-silent-state">{capsLockOn() ? "On" : "Off"}</span>
+                  </div>
+                </div>
+                <button
+                  class="isla-hud-silent-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCapsLockOn((v) => !v);
+                    if (IS_TAURI) void invoke("toggle_system_capslock").catch(() => {});
+                    triggerSquishBloom("hud_capslock", 2100);
+                  }}
+                >
+                  {capsLockOn() ? "OFF" : "ON"}
+                </button>
+              </div>
+            </Show>
+
+            {/* 1:1 Input Language Switch HUD */}
+            <Show when={visualState() === "hud_language"}>
+              <div class="isla-hud-silent-card" onClick={(e) => e.stopPropagation()}>
+                <div class="isla-hud-silent-left">
+                  <span class="isla-lang-glyph">{langCode()}</span>
+                  <div class="isla-hud-silent-meta">
+                    <span class="isla-hud-silent-label">Language</span>
+                    <span class="isla-hud-silent-state">{langName()}</span>
+                  </div>
+                </div>
+                <button
+                  class="isla-hud-silent-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (IS_TAURI) void invoke("switch_system_language").catch(() => {});
+                    triggerSquishBloom("hud_language", 2100);
+                  }}
+                >
+                  Switch
+                </button>
+              </div>
+            </Show>
+
+            {/* 1:1 Arrow Keys Navigation HUD (lights up seamlessly in place) */}
+            <Show when={visualState() === "hud_arrows"}>
+              <div class="isla-hud-arrows-card" onClick={(e) => e.stopPropagation()}>
+                <span class={`isla-arrow-slot ${activeArrow() === "left" ? "is-lit" : ""}`}>
+                  <ArrowHudLeftIcon />
+                </span>
+                <span class={`isla-arrow-slot ${activeArrow() === "up" ? "is-lit" : ""}`}>
+                  <ArrowHudUpIcon />
+                </span>
+                <span class={`isla-arrow-slot ${activeArrow() === "down" ? "is-lit" : ""}`}>
+                  <ArrowHudDownIcon />
+                </span>
+                <span class={`isla-arrow-slot ${activeArrow() === "right" ? "is-lit" : ""}`}>
+                  <ArrowHudRightIcon />
+                </span>
               </div>
             </Show>
 

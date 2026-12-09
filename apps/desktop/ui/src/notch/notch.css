@@ -245,7 +245,13 @@
 .isla-notch-cluster[data-state="hud_brightness"] .isla-pill-shape,
 .isla-notch-cluster[data-state="hud_brightness"] .isla-pill-content,
 .isla-notch-cluster[data-state="hud_silent"] .isla-pill-shape,
-.isla-notch-cluster[data-state="hud_silent"] .isla-pill-content {
+.isla-notch-cluster[data-state="hud_silent"] .isla-pill-content,
+.isla-notch-cluster[data-state="hud_capslock"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_capslock"] .isla-pill-content,
+.isla-notch-cluster[data-state="hud_language"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_language"] .isla-pill-content,
+.isla-notch-cluster[data-state="hud_arrows"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_arrows"] .isla-pill-content {
   width: var(--notch-hud-w);
   height: var(--notch-hud-h);
   border-radius: var(--notch-hud-r);
@@ -1614,6 +1620,74 @@
 
 .isla-net-btn.is-blue:hover {
   background: rgba(10, 132, 255, 0.25);
+}
+
+/* ============================================================================
+   1:1 CapLock, Language & Arrow Keys HUD (`hud_capslock`, `hud_language`, `hud_arrows`)
+   ============================================================================ */
+.isla-capslock-glyph {
+  width: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.isla-lang-glyph {
+  min-width: 34px;
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.14);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.isla-hud-arrows-card {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-hud-w);
+  height: var(--notch-hud-h);
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: default;
+  animation: islaPureFade 160ms var(--ease-fade);
+}
+
+.isla-arrow-slot {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.36);
+  transform: scale(1);
+  filter: none;
+  transition:
+    color 110ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 140ms ease;
+}
+
+.isla-arrow-slot.is-lit {
+  color: #ffffff;
+  transform: scale(1.13);
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.45));
 }
 
 /* ============================================================================

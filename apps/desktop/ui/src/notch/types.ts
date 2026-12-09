@@ -61,11 +61,16 @@ export type MeetingActionPayload =
   | { action: "toggle_camera"; hwnd: number; platform_id: string }
   | { action: "end_call"; hwnd: number; platform_id: string };
 
+export type ArrowDirection = "left" | "up" | "down" | "right";
+
 export type SystemHudEventPayload =
   | { kind: "volume"; level: number; muted: boolean }
   | { kind: "mute"; muted: boolean; level: number }
   | { kind: "brightness"; level: number }
-  | { kind: "clipboard_copied"; preview: string; is_italic_kind: boolean };
+  | { kind: "clipboard_copied"; preview: string; is_italic_kind: boolean }
+  | { kind: "caps_lock"; on: boolean }
+  | { kind: "language"; code: string; name: string }
+  | { kind: "arrow_key"; direction: ArrowDirection };
 
 export type NotchVisualState =
   | "squish"
@@ -92,6 +97,9 @@ export type NotchVisualState =
   | "hud_brightness"
   | "hud_silent"
   | "hud_copy"
+  | "hud_capslock"
+  | "hud_language"
+  | "hud_arrows"
   | "hud_airplane"
   | "hud_wifi"
   | "hud_charging"

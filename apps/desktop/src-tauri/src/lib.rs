@@ -11,8 +11,9 @@ use isla_os::{
     configure_notch_overlay_hwnd, inspect_clipboard_preview, open_windows_settings,
     perform_meeting_action, poll_audio_and_brightness, poll_live_os_state,
     read_clipboard_sequence, send_media_command, set_lcd_brightness, set_master_mute,
-    set_master_volume, tick_overlay_cursor, LiveOsSnapshot, MediaControlCommand, MeetingAction,
-    NotchHitBounds, SystemHudEvent,
+    set_master_volume, switch_input_language, tick_overlay_cursor, toggle_capslock,
+    KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand, MeetingAction, NotchHitBounds,
+    SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -143,6 +144,16 @@ fn get_hide_on_fullscreen(state: State<'_, IslaAppState>) -> bool {
 #[tauri::command]
 fn set_hide_on_fullscreen(enabled: bool, state: State<'_, IslaAppState>) {
     state.hide_on_fullscreen.store(enabled, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn toggle_system_capslock() -> Result<(), String> {
+    toggle_capslock().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn switch_system_language() -> Result<(), String> {
+    switch_input_language().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -320,16 +331,29 @@ pub fn run() {
                 })
                 .ok();
 
-            // 2. 12Hz System HUD (Volume, Mute, Brightness) & Format-Aware Clipboard Copy watcher
+            // 2. 28Hz System HUD (Volume, Mute, Brightness, Clipboard, CapsLock, Language, Arrow Keys)
             let hud_handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("isla-hud-watcher".into())
                 .spawn(move || {
                     let mut prev_ab = poll_audio_and_brightness();
                     let mut prev_clip = read_clipboard_sequence();
+                    let mut kb_poller = KeyboardHudPoller::default();
+                    let mut tick = 0u32;
 
                     while running_for_hud.load(Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(80));
+                        std::thread::sleep(Duration::from_millis(35));
+                        tick = tick.wrapping_add(1);
+
+                        // Fast 28Hz Keyboard HUD polling (CapsLock, Input Language, Arrow Keys)
+                        for kb_ev in kb_poller.poll() {
+                            let _ = hud_handle.emit("isla://hud-event", &kb_ev);
+                        }
+
+                        // ~14Hz Volume, Mute, Brightness & Clipboard polling
+                        if tick % 2 != 0 {
+                            continue;
+                        }
 
                         let ab = poll_audio_and_brightness();
                         if ab.muted != prev_ab.muted {
@@ -405,6 +429,8 @@ pub fn run() {
             open_system_settings,
             get_hide_on_fullscreen,
             set_hide_on_fullscreen,
+            toggle_system_capslock,
+            switch_system_language,
             set_system_volume,
             set_system_mute,
             set_system_brightness,

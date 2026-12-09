@@ -16,6 +16,8 @@ mod windows_bluetooth;
 #[cfg(windows)]
 mod windows_hud;
 #[cfg(windows)]
+mod windows_keyboard;
+#[cfg(windows)]
 mod windows_media;
 #[cfg(windows)]
 mod windows_meeting;
@@ -192,6 +194,9 @@ pub enum SystemHudEvent {
         preview: String,
         is_italic_kind: bool,
     },
+    CapsLock { on: bool },
+    Language { code: String, name: String },
+    ArrowKey { direction: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,6 +408,60 @@ pub fn set_lcd_brightness(percent: u8) -> Result<(), OsBridgeError> {
     {
         let _ = percent;
         Err(OsBridgeError::UnsupportedPlatform("brightness"))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct KeyboardHudPoller {
+    #[cfg(windows)]
+    inner: windows_keyboard::KeyboardWatcherState,
+}
+
+impl KeyboardHudPoller {
+    pub fn poll(&mut self) -> Vec<SystemHudEvent> {
+        #[cfg(windows)]
+        {
+            windows_keyboard::poll_keyboard_hud_changes(&mut self.inner)
+                .into_iter()
+                .map(|ev| match ev {
+                    windows_keyboard::KeyboardHudChange::CapsLock { on } => {
+                        SystemHudEvent::CapsLock { on }
+                    }
+                    windows_keyboard::KeyboardHudChange::Language { code, name } => {
+                        SystemHudEvent::Language { code, name }
+                    }
+                    windows_keyboard::KeyboardHudChange::Arrow { direction } => {
+                        SystemHudEvent::ArrowKey { direction }
+                    }
+                })
+                .collect()
+        }
+        #[cfg(not(windows))]
+        {
+            Vec::new()
+        }
+    }
+}
+
+pub fn toggle_capslock() -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_keyboard::toggle_capslock_key()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(OsBridgeError::UnsupportedPlatform("capslock"))
+    }
+}
+
+pub fn switch_input_language() -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_keyboard::switch_input_language_key()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(OsBridgeError::UnsupportedPlatform("input language"))
     }
 }
 
