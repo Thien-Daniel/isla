@@ -11,10 +11,11 @@
 //!    any `HSHELL_WINDOWCREATED` shell registration is immediately Purged.
 
 use core::ffi::c_void;
+use std::collections::HashMap;
 use std::mem::size_of;
-use std::sync::OnceLock;
-use windows::core::{w, GUID, PROPVARIANT, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
+use std::sync::{Mutex, OnceLock};
+use windows::core::{w, GUID, PCWSTR, PROPVARIANT, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED,
 };
@@ -43,10 +44,11 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST,
-    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, WS_CAPTION, WS_EX_APPWINDOW,
+    IsIconic, IsWindowVisible, LoadImageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
+    HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, WM_SETICON, WS_CAPTION, WS_EX_APPWINDOW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
@@ -172,9 +174,14 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
     }
 }
 
-const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+const PKEY_APP_USER_MODEL_RELAUNCH_COMMAND: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
-    pid: 5,
+    pid: 2,
+};
+
+const PKEY_APP_USER_MODEL_RELAUNCH_ICON_RESOURCE: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
+    pid: 3,
 };
 
 const PKEY_APP_USER_MODEL_RELAUNCH_DISPLAY_NAME: PROPERTYKEY = PROPERTYKEY {
@@ -182,15 +189,90 @@ const PKEY_APP_USER_MODEL_RELAUNCH_DISPLAY_NAME: PROPERTYKEY = PROPERTYKEY {
     pid: 4,
 };
 
-/// Gives a Mini-App its own independent Windows Taskbar / Dock button (distinct from `iSla`)
-/// by assigning a unique per-window `System.AppUserModel.ID` + display name and `WS_EX_APPWINDOW`.
-pub fn configure_mini_app_hwnd(raw_hwnd: isize, aumid: &str, display_name: &str) {
+const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
+    pid: 5,
+};
+
+static MINI_APP_HICON_CACHE: OnceLock<Mutex<HashMap<String, (isize, isize)>>> = OnceLock::new();
+
+unsafe fn load_or_cache_hicons(icon_path: &str) -> Option<(isize, isize)> {
+    if icon_path.is_empty() {
+        return None;
+    }
+    let cache = MINI_APP_HICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(&pair) = guard.get(icon_path) {
+            if pair.0 != 0 || pair.1 != 0 {
+                return Some(pair);
+            }
+        }
+    }
+
+    let wide: Vec<u16> = icon_path.encode_utf16().chain(std::iter::once(0)).collect();
+    let big = LoadImageW(
+        HINSTANCE::default(),
+        PCWSTR(wide.as_ptr()),
+        IMAGE_ICON,
+        64,
+        64,
+        LR_LOADFROMFILE,
+    )
+    .map(|h| h.0 as isize)
+    .unwrap_or(0);
+    let small = LoadImageW(
+        HINSTANCE::default(),
+        PCWSTR(wide.as_ptr()),
+        IMAGE_ICON,
+        32,
+        32,
+        LR_LOADFROMFILE,
+    )
+    .map(|h| h.0 as isize)
+    .unwrap_or(big);
+
+    if big == 0 && small == 0 {
+        return None;
+    }
+    let pair = (if big != 0 { big } else { small }, if small != 0 { small } else { big });
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(icon_path.to_string(), pair);
+    }
+    Some(pair)
+}
+
+/// Synchronously applies both `ICON_BIG` (64x64) and `ICON_SMALL` (32x32) `HICON`s to a Mini-App
+/// window so Windows Taskbar, Alt+Tab, and third-party Docks (e.g. WacOS Dock) always display
+/// the Mini-App's distinct icon instead of falling back to `iSla.exe`'s logo.
+pub fn apply_mini_app_icon_hwnd(raw_hwnd: isize, icon_path: &str) {
+    if raw_hwnd == 0 || icon_path.is_empty() {
+        return;
+    }
+    let hwnd = HWND(raw_hwnd as *mut c_void);
+    unsafe {
+        if let Some((hbig, hsmall)) = load_or_cache_hicons(icon_path) {
+            let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(hbig));
+            let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(hsmall));
+        }
+    }
+}
+
+/// Gives a Mini-App its own independent Windows Taskbar / Dock button & distinct icon by assigning
+/// `WM_SETICON` (`ICON_BIG` + `ICON_SMALL`), `WS_EX_APPWINDOW`, and all four `System.AppUserModel`
+/// properties (`ID`, `RelaunchDisplayNameResource`, `RelaunchIconResource`, `RelaunchCommand`).
+pub fn configure_mini_app_hwnd(
+    raw_hwnd: isize,
+    aumid: &str,
+    display_name: &str,
+    icon_path: Option<&str>,
+    relaunch_cmd: Option<&str>,
+) {
     if raw_hwnd == 0 {
         return;
     }
     let hwnd = HWND(raw_hwnd as *mut c_void);
     unsafe {
-        // Ensure standard top-level taskbar entry (never grouped as a tool window)
+        // 1. Ensure standard top-level taskbar entry (never grouped as a tool window)
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let desired_ex = (ex | WS_EX_APPWINDOW.0 as isize)
             & !(WS_EX_TOOLWINDOW.0 as isize)
@@ -200,13 +282,28 @@ pub fn configure_mini_app_hwnd(raw_hwnd: isize, aumid: &str, display_name: &str)
         }
         let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
 
-        // Assign unique per-app AUMID & display name so Windows Taskbar & WacOS give it a separate tab
+        // 2. Apply synchronous 64x64 + 32x32 HICONs BEFORE ShowWindow so HSHELL_WINDOWCREATED
+        //    immediately reads the Mini-App's custom icon!
+        if let Some(ico) = icon_path {
+            apply_mini_app_icon_hwnd(raw_hwnd, ico);
+        }
+
+        // 3. Assign unique per-app AUMID, Display Name, Icon Resource & Relaunch Command
         let store_res: windows::core::Result<IPropertyStore> = SHGetPropertyStoreForWindow(hwnd);
         if let Ok(store) = store_res {
             let id_prop = PROPVARIANT::from(aumid);
             let name_prop = PROPVARIANT::from(display_name);
             let _ = store.SetValue(&PKEY_APP_USER_MODEL_ID, &id_prop);
             let _ = store.SetValue(&PKEY_APP_USER_MODEL_RELAUNCH_DISPLAY_NAME, &name_prop);
+            if let Some(ico) = icon_path {
+                let icon_res = format!("{ico},0");
+                let icon_prop = PROPVARIANT::from(icon_res.as_str());
+                let _ = store.SetValue(&PKEY_APP_USER_MODEL_RELAUNCH_ICON_RESOURCE, &icon_prop);
+            }
+            if let Some(cmd) = relaunch_cmd {
+                let cmd_prop = PROPVARIANT::from(cmd);
+                let _ = store.SetValue(&PKEY_APP_USER_MODEL_RELAUNCH_COMMAND, &cmd_prop);
+            }
             let _ = store.Commit();
         }
     }

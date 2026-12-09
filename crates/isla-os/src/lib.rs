@@ -528,14 +528,37 @@ pub fn set_window_bounds_atomic(raw_hwnd: isize, x: i32, y: i32, width: i32, hei
     }
 }
 
-pub fn configure_mini_app_hwnd(raw_hwnd: isize, aumid: &str, display_name: &str) {
+pub fn configure_mini_app_hwnd(
+    raw_hwnd: isize,
+    aumid: &str,
+    display_name: &str,
+    icon_path: Option<&str>,
+    relaunch_cmd: Option<&str>,
+) {
     #[cfg(windows)]
     {
-        windows_overlay::configure_mini_app_hwnd(raw_hwnd, aumid, display_name);
+        windows_overlay::configure_mini_app_hwnd(
+            raw_hwnd,
+            aumid,
+            display_name,
+            icon_path,
+            relaunch_cmd,
+        );
     }
     #[cfg(not(windows))]
     {
-        let _ = (raw_hwnd, aumid, display_name);
+        let _ = (raw_hwnd, aumid, display_name, icon_path, relaunch_cmd);
+    }
+}
+
+pub fn apply_mini_app_icon_hwnd(raw_hwnd: isize, icon_path: &str) {
+    #[cfg(windows)]
+    {
+        windows_overlay::apply_mini_app_icon_hwnd(raw_hwnd, icon_path);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (raw_hwnd, icon_path);
     }
 }
 

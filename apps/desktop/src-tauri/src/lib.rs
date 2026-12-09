@@ -14,12 +14,13 @@ use isla_auth::{
 };
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
-    bring_mini_app_to_front, configure_mini_app_hwnd, configure_notch_overlay_hwnd,
-    inspect_clipboard_preview, open_windows_settings, perform_meeting_action,
-    poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence, send_media_command,
-    set_lcd_brightness, set_master_mute, set_master_volume, set_window_bounds_atomic,
-    switch_input_language, tick_overlay_cursor, toggle_capslock, KeyboardHudPoller, LiveOsSnapshot,
-    MediaControlCommand, MeetingAction, NotchHitBounds, SessionHudPoller, SystemHudEvent,
+    apply_mini_app_icon_hwnd, bring_mini_app_to_front, configure_mini_app_hwnd,
+    configure_notch_overlay_hwnd, inspect_clipboard_preview, open_windows_settings,
+    perform_meeting_action, poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence,
+    send_media_command, set_lcd_brightness, set_master_mute, set_master_volume,
+    set_window_bounds_atomic, switch_input_language, tick_overlay_cursor, toggle_capslock,
+    KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand, MeetingAction, NotchHitBounds,
+    SessionHudPoller, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -208,17 +209,19 @@ fn update_notch_bounds(
     Ok(())
 }
 
-/// Renders a crisp 32x32 RGBA macOS-style squircle taskbar icon per Mini-App so each
-/// independent taskbar button has its own recognizable icon instead of sharing `iSla`'s logo.
-fn build_mini_app_taskbar_icon(id: MiniAppId) -> TauriImage<'static> {
-    const SIZE: usize = 32;
-    let mut rgba = vec![0u8; SIZE * SIZE * 4];
+/// Renders a crisp anti-aliased RGBA macOS-style squircle icon at any target `size` (e.g. 64 or 32)
+/// so each Mini-App has its own distinct high-DPI Taskbar / Dock icon instead of sharing `iSla`'s logo.
+fn render_mini_app_icon_rgba(id: MiniAppId, size: usize) -> Vec<u8> {
+    let mut rgba = vec![0u8; size * size * 4];
+    let s = size as f32;
+    let half = (s - 1.0) * 0.5;
+    let rad = half - 0.5;
 
     let mut put = |x: usize, y: usize, r: u8, g: u8, b: u8, a: u8| {
-        if x >= SIZE || y >= SIZE || a == 0 {
+        if x >= size || y >= size || a == 0 {
             return;
         }
-        let idx = (y * SIZE + x) * 4;
+        let idx = (y * size + x) * 4;
         if a == 255 || rgba[idx + 3] == 0 {
             rgba[idx] = r;
             rgba[idx + 1] = g;
@@ -230,145 +233,291 @@ fn build_mini_app_taskbar_icon(id: MiniAppId) -> TauriImage<'static> {
             rgba[idx] = (r as f32 * af + rgba[idx] as f32 * inv) as u8;
             rgba[idx + 1] = (g as f32 * af + rgba[idx + 1] as f32 * inv) as u8;
             rgba[idx + 2] = (b as f32 * af + rgba[idx + 2] as f32 * inv) as u8;
-            rgba[idx + 3] = 255;
+            rgba[idx + 3] = ((a as f32 + rgba[idx + 3] as f32 * inv).min(255.0)) as u8;
         }
     };
 
-    let in_squircle = |x: f32, y: f32| -> bool {
-        let nx = (x - 15.5).abs() / 15.0;
-        let ny = (y - 15.5).abs() / 15.0;
-        nx.powf(4.2) + ny.powf(4.2) <= 1.0
-    };
-
-    for y in 0..SIZE {
-        for x in 0..SIZE {
+    for y in 0..size {
+        for x in 0..size {
             let fx = x as f32;
             let fy = y as f32;
-            if !in_squircle(fx, fy) {
+            let nx = (fx - half).abs() / rad;
+            let ny = (fy - half).abs() / rad;
+            let sq = nx.powf(4.4) + ny.powf(4.4);
+            if sq > 1.06 {
                 continue;
             }
-            let t = fy / 31.0;
+            let edge_alpha = if sq <= 0.94 {
+                255u8
+            } else {
+                (((1.06 - sq) / 0.12).clamp(0.0, 1.0) * 255.0) as u8
+            };
+            // Normalized 0..1 coordinates inside the icon
+            let u = fx / (s - 1.0);
+            let v = fy / (s - 1.0);
+
             match id {
                 MiniAppId::Calculator => {
-                    // Silver squircle + dark calculator body + orange right column dots
-                    let bg = (224.0 - 28.0 * t) as u8;
-                    put(x, y, bg, bg, bg + 3, 255);
-                    if (8..=23).contains(&x) && (4..=27).contains(&y) {
-                        put(x, y, 36, 37, 40, 255);
+                    // Metallic silver squircle + dark bezel + LCD display + orange right operator column
+                    let bg = (232.0 - 38.0 * v) as u8;
+                    put(x, y, bg, bg, bg.saturating_add(4), edge_alpha);
+                    if (0.22..=0.78).contains(&u) && (0.12..=0.88).contains(&v) {
+                        put(x, y, 32, 33, 37, edge_alpha);
                     }
-                    if (10..=21).contains(&x) && (6..=11).contains(&y) {
-                        put(x, y, 124, 125, 130, 255);
+                    if (0.27..=0.73).contains(&u) && (0.18..=0.35).contains(&v) {
+                        put(x, y, 114, 118, 126, edge_alpha);
                     }
-                    for &(cx, cy, orange) in &[
-                        (11.5f32, 15.5f32, false),
-                        (16.0, 15.5, false),
-                        (20.5, 15.5, true),
-                        (11.5, 20.0, false),
-                        (16.0, 20.0, false),
-                        (20.5, 20.0, true),
-                        (11.5, 24.5, false),
-                        (16.0, 24.5, false),
-                        (20.5, 24.5, true),
+                    for &(cu, cv, orange) in &[
+                        (0.35f32, 0.47f32, false),
+                        (0.50, 0.47, false),
+                        (0.65, 0.47, true),
+                        (0.35, 0.62, false),
+                        (0.50, 0.62, false),
+                        (0.65, 0.62, true),
+                        (0.35, 0.77, false),
+                        (0.50, 0.77, false),
+                        (0.65, 0.77, true),
                     ] {
-                        if (fx - cx).hypot(fy - cy) <= 1.65 {
+                        if (u - cu).hypot(v - cv) <= 0.056 {
                             if orange {
-                                put(x, y, 255, 149, 0, 255);
+                                put(x, y, 255, 149, 0, edge_alpha);
                             } else {
-                                put(x, y, 228, 228, 232, 255);
+                                put(x, y, 232, 232, 238, edge_alpha);
                             }
                         }
                     }
                 }
                 MiniAppId::Weather => {
-                    // Azure sky gradient + golden sun + soft white cloud
-                    let r = (46.0 - 34.0 * t) as u8;
-                    let g = (162.0 - 74.0 * t) as u8;
-                    let b = (255.0 - 50.0 * t) as u8;
-                    put(x, y, r, g, b, 255);
-                    if (fx - 20.5).hypot(fy - 13.5) <= 6.0 {
-                        put(x, y, 255, 208, 42, 255);
+                    // macOS azure sky gradient + warm golden sun + soft white cloud
+                    let r = (56.0 - 42.0 * v).max(0.0) as u8;
+                    let g = (176.0 - 82.0 * v).max(0.0) as u8;
+                    let b = (255.0 - 42.0 * v).max(0.0) as u8;
+                    put(x, y, r, g, b, edge_alpha);
+                    let sun_d = (u - 0.65).hypot(v - 0.40);
+                    if sun_d <= 0.195 {
+                        let sg = (224.0 - 50.0 * (sun_d / 0.195)) as u8;
+                        put(x, y, 255, sg, 34, edge_alpha);
                     }
-                    let in_cloud = (fx - 13.5).hypot(fy - 17.5) <= 6.2
-                        || (fx - 20.0).hypot(fy - 19.5) <= 5.0
-                        || (fx - 8.5).hypot(fy - 20.2) <= 4.0
-                        || ((8..=21).contains(&x) && (18..=24).contains(&y));
+                    let in_cloud = (u - 0.43).hypot(v - 0.56) <= 0.195
+                        || (u - 0.63).hypot(v - 0.62) <= 0.155
+                        || (u - 0.27).hypot(v - 0.64) <= 0.130
+                        || ((0.27..=0.64).contains(&u) && (0.58..=0.77).contains(&v));
                     if in_cloud {
-                        let cg = (252.0 - 24.0 * ((fy - 12.0).max(0.0) / 14.0)) as u8;
-                        put(x, y, cg, cg.saturating_add(4), 255, 242);
+                        let cg = (252.0 - 26.0 * ((v - 0.38).max(0.0) / 0.42).min(1.0)) as u8;
+                        put(x, y, cg, cg.saturating_add(3), 255, 245);
                     }
                 }
                 MiniAppId::Notes => {
-                    // Warm white notepad + yellow top band + ruled lines
-                    if y < 9 {
-                        put(x, y, 255, 210, 18, 255);
+                    // macOS Notes: golden yellow header + warm ivory paper + subtle ruled lines
+                    if v < 0.28 {
+                        let yg = (218.0 - 22.0 * (v / 0.28)) as u8;
+                        put(x, y, 255, yg, 14, edge_alpha);
                     } else {
-                        put(x, y, 248, 248, 244, 255);
-                        if y == 10 || y == 17 || y == 24 {
-                            put(x, y, 206, 206, 212, 255);
+                        let paper = (252.0 - 10.0 * v) as u8;
+                        put(x, y, paper, paper, paper.saturating_sub(4), edge_alpha);
+                        if (v - 0.30).abs() < 0.015
+                            || (v - 0.48).abs() < 0.012
+                            || (v - 0.66).abs() < 0.012
+                            || (v - 0.84).abs() < 0.012
+                        {
+                            put(x, y, 206, 206, 214, edge_alpha);
                         }
                     }
                 }
                 MiniAppId::Reminders => {
-                    // Clean white + Blue/Red/Orange dots + gray bars
-                    put(x, y, 250, 250, 253, 255);
-                    for &(cy, col) in &[
-                        (8.5f32, (0u8, 122u8, 255u8)),
-                        (16.0, (255, 59, 48)),
-                        (23.5, (255, 149, 0)),
+                    // Crisp white card + Blue/Red/Orange circular checkboxes + list lines
+                    let bg = (252.0 - 12.0 * v) as u8;
+                    put(x, y, bg, bg, bg.saturating_add(2), edge_alpha);
+                    for &(cv, col) in &[
+                        (0.26f32, (0u8, 122u8, 255u8)),
+                        (0.50, (255, 59, 48)),
+                        (0.74, (255, 149, 0)),
                     ] {
-                        let d = (fx - 8.0).hypot(fy - cy);
-                        if d <= 3.0 {
-                            put(x, y, col.0, col.1, col.2, 255);
+                        let d = (u - 0.25).hypot(v - cv);
+                        if d <= 0.095 {
+                            put(x, y, col.0, col.1, col.2, edge_alpha);
                         }
-                        if d <= 1.3 {
-                            put(x, y, 235, 242, 252, 255);
+                        if d <= 0.042 {
+                            put(x, y, 244, 248, 255, edge_alpha);
                         }
-                        if (13..=26).contains(&x) && (fy - cy).abs() <= 0.9 {
-                            put(x, y, 174, 174, 180, 255);
+                        if (0.41..=0.83).contains(&u) && (v - cv).abs() <= 0.028 {
+                            put(x, y, 168, 170, 178, edge_alpha);
                         }
                     }
                 }
                 MiniAppId::Calendar => {
-                    // White card + red header bar + dark calendar date block
-                    put(x, y, 250, 250, 253, 255);
-                    if y < 10 {
-                        put(x, y, 255, 59, 48, 255);
-                    } else if (11..=20).contains(&x) && (14..=25).contains(&y) {
-                        if x <= 14 || y <= 17 || (x >= 17 && y >= 22) || y == 20 {
-                            put(x, y, 36, 36, 40, 255);
+                    // White card + bold macOS crimson header + clean dark date block
+                    let bg = (252.0 - 12.0 * v) as u8;
+                    put(x, y, bg, bg, bg.saturating_add(2), edge_alpha);
+                    if v < 0.31 {
+                        let rr = (255.0 - 18.0 * (v / 0.31)) as u8;
+                        put(x, y, rr, 56, 48, edge_alpha);
+                    } else {
+                        // Crisp bold "31" style calendar glyph in center
+                        let left_digit = ((0.27..=0.47).contains(&u)
+                            && ((0.44..=0.51).contains(&v)
+                                || (0.60..=0.67).contains(&v)
+                                || (0.76..=0.83).contains(&v)))
+                            || ((0.41..=0.48).contains(&u) && (0.44..=0.83).contains(&v));
+                        let right_digit = ((0.58..=0.66).contains(&u) && (0.44..=0.83).contains(&v))
+                            || ((0.53..=0.66).contains(&u) && (0.44..=0.51).contains(&v));
+                        if left_digit || right_digit {
+                            put(x, y, 30, 31, 36, edge_alpha);
                         }
                     }
                 }
                 MiniAppId::Settings => {
-                    // Metallic gray squircle + white gear ring
-                    let bg = (150.0 - 44.0 * t) as u8;
-                    put(x, y, bg, bg + 1, bg + 5, 255);
-                    let d = (fx - 15.5).hypot(fy - 15.5);
-                    if (d >= 7.5 && d <= 11.2) || d <= 3.4 {
-                        put(x, y, 240, 241, 245, 255);
+                    // Metallic macOS Settings squircle + precision 12-tooth gear
+                    let bg = (164.0 - 58.0 * v) as u8;
+                    put(x, y, bg, bg.saturating_add(2), bg.saturating_add(7), edge_alpha);
+                    let dx = u - 0.5;
+                    let dy = v - 0.5;
+                    let d = dx.hypot(dy);
+                    let angle = dy.atan2(dx);
+                    let tooth = (angle * 12.0).cos() > 0.25;
+                    let outer_r = if tooth { 0.365 } else { 0.305 };
+                    if (d >= 0.17 && d <= outer_r) || d <= 0.085 {
+                        let gear = (242.0 - 34.0 * v) as u8;
+                        put(x, y, gear, gear, gear.saturating_add(4), edge_alpha);
+                    } else if d > 0.085 && d < 0.17 {
+                        put(x, y, 66, 68, 74, edge_alpha);
                     }
                 }
             }
         }
     }
 
-    TauriImage::new_owned(rgba, SIZE as u32, SIZE as u32)
+    rgba
+}
+
+/// Encodes a multi-resolution (64x64 + 32x32) 32-bit BGRA Windows `.ico` binary
+/// with accurate 1-bpp transparency AND masks.
+fn encode_multi_res_ico(images: &[(usize, Vec<u8>)]) -> Vec<u8> {
+    let count = images.len() as u16;
+    let mut dibs: Vec<(usize, Vec<u8>)> = Vec::with_capacity(images.len());
+
+    for (size, rgba) in images {
+        let w = *size;
+        let h = *size;
+        let mask_stride = ((w + 31) / 32) * 4;
+        let xor_size = w * h * 4;
+        let and_size = mask_stride * h;
+        let mut dib = Vec::with_capacity(40 + xor_size + and_size);
+
+        // BITMAPINFOHEADER (40 bytes)
+        dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
+        dib.extend_from_slice(&(w as i32).to_le_bytes()); // biWidth
+        dib.extend_from_slice(&((h * 2) as i32).to_le_bytes()); // biHeight (XOR + AND)
+        dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+        dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+        dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression = BI_RGB
+        dib.extend_from_slice(&((xor_size + and_size) as u32).to_le_bytes()); // biSizeImage
+        dib.extend_from_slice(&0i32.to_le_bytes());
+        dib.extend_from_slice(&0i32.to_le_bytes());
+        dib.extend_from_slice(&0u32.to_le_bytes());
+        dib.extend_from_slice(&0u32.to_le_bytes());
+
+        // XOR bitmap (bottom-up BGRA)
+        for y in (0..h).rev() {
+            for x in 0..w {
+                let idx = (y * w + x) * 4;
+                dib.push(rgba[idx + 2]); // B
+                dib.push(rgba[idx + 1]); // G
+                dib.push(rgba[idx]); // R
+                dib.push(rgba[idx + 3]); // A
+            }
+        }
+
+        // AND mask (bottom-up, 1 bit per pixel: 1 = transparent, 0 = opaque)
+        for y in (0..h).rev() {
+            let mut row = vec![0u8; mask_stride];
+            for x in 0..w {
+                let a = rgba[(y * w + x) * 4 + 3];
+                if a == 0 {
+                    row[x / 8] |= 1u8 << (7 - (x % 8));
+                }
+            }
+            dib.extend_from_slice(&row);
+        }
+
+        dibs.push((w, dib));
+    }
+
+    let mut ico = Vec::new();
+    // ICONDIR (6 bytes)
+    ico.extend_from_slice(&0u16.to_le_bytes()); // reserved
+    ico.extend_from_slice(&1u16.to_le_bytes()); // type = ICO
+    ico.extend_from_slice(&count.to_le_bytes()); // count
+
+    // ICONDIRENTRY table (16 bytes each)
+    let mut offset: u32 = 6 + (16 * count as u32);
+    for (w, dib) in &dibs {
+        let dim = if *w >= 256 { 0u8 } else { *w as u8 };
+        ico.push(dim); // bWidth
+        ico.push(dim); // bHeight
+        ico.push(0); // bColorCount
+        ico.push(0); // bReserved
+        ico.extend_from_slice(&1u16.to_le_bytes()); // wPlanes
+        ico.extend_from_slice(&32u16.to_le_bytes()); // wBitCount
+        ico.extend_from_slice(&(dib.len() as u32).to_le_bytes()); // dwBytesInRes
+        ico.extend_from_slice(&offset.to_le_bytes()); // dwImageOffset
+        offset += dib.len() as u32;
+    }
+
+    for (_, dib) in dibs {
+        ico.extend_from_slice(&dib);
+    }
+    ico
+}
+
+/// Writes `%LOCALAPPDATA%\iSla\icons\<label>.ico` and returns both its absolute path
+/// and the 64x64 RGBA buffer for Tauri's cross-platform icon API.
+fn prepare_mini_app_icon(id: MiniAppId) -> (Option<String>, TauriImage<'static>) {
+    let rgba64 = render_mini_app_icon_rgba(id, 64);
+    let rgba32 = render_mini_app_icon_rgba(id, 32);
+
+    let icon_path = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(std::env::temp_dir()))
+        .and_then(|base| {
+            let dir = base.join("iSla").join("icons");
+            std::fs::create_dir_all(&dir).ok()?;
+            let file_path = dir.join(format!("{}.ico", id.window_label()));
+            let ico_bytes = encode_multi_res_ico(&[(64, rgba64.clone()), (32, rgba32)]);
+            std::fs::write(&file_path, ico_bytes).ok()?;
+            Some(file_path.to_string_lossy().into_owned())
+        });
+
+    (icon_path, TauriImage::new_owned(rgba64, 64, 64))
 }
 
 /// IMPORTANT: `async fn` prevents WebView2 creation deadlock on Windows main STA thread!
 /// Uses `index.html` + window label routing (`mini-*`) to avoid URL `#` percent-encoding 404s.
-/// Gives each Mini-App its own independent Windows Taskbar entry (AUMID + icon) and pops it
-/// immediately to the front & focused even when launched from the `WS_EX_NOACTIVATE` Notch.
+/// Gives each Mini-App its own independent Windows Taskbar / Dock entry (AUMID + native 64x64
+/// `.ico` via `WM_SETICON` & `PKEY_AppUserModel_RelaunchIconResource`) and pops it immediately to
+/// the front & focused even when launched from the `WS_EX_NOACTIVATE` Notch.
 #[tauri::command]
 async fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
     let label = id.window_label();
+    let (icon_path, tauri_icon) = prepare_mini_app_icon(id);
+    let relaunch_cmd = std::env::current_exe()
+        .ok()
+        .map(|p| format!("\"{}\" --mini-app {}", p.to_string_lossy(), label));
+
     if let Some(existing) = app.get_webview_window(label) {
+        let _ = existing.set_icon(tauri_icon);
         let _ = existing.unminimize();
         let _ = existing.show();
         #[cfg(windows)]
         if let Ok(hwnd) = existing.hwnd() {
             let raw = hwnd.0 as isize;
-            configure_mini_app_hwnd(raw, id.aumid(), id.title());
+            configure_mini_app_hwnd(
+                raw,
+                id.aumid(),
+                id.title(),
+                icon_path.as_deref(),
+                relaunch_cmd.as_deref(),
+            );
             bring_mini_app_to_front(raw);
         }
         let _ = existing.set_focus();
@@ -391,18 +540,32 @@ async fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let _ = win.set_icon(build_mini_app_taskbar_icon(id));
+    let _ = win.set_icon(tauri_icon);
 
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         let raw = hwnd.0 as isize;
-        // Set unique AUMID BEFORE first ShowWindow so Windows Taskbar creates a separate tab immediately!
-        configure_mini_app_hwnd(raw, id.aumid(), id.title());
+        // Set AUMID, RelaunchIconResource & synchronous WM_SETICON(ICON_BIG/SMALL) BEFORE first ShowWindow!
+        configure_mini_app_hwnd(
+            raw,
+            id.aumid(),
+            id.title(),
+            icon_path.as_deref(),
+            relaunch_cmd.as_deref(),
+        );
         bring_mini_app_to_front(raw);
-        // Second gentle front-focus nudge after WebView2 child HWND initializes
+        // Re-assert focus & custom 64x64 HICON after WebView2 child HWND initializes
+        let ico_for_thread = icon_path.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(160));
+            if let Some(ref ico) = ico_for_thread {
+                apply_mini_app_icon_hwnd(raw, ico);
+            }
             bring_mini_app_to_front(raw);
+            std::thread::sleep(Duration::from_millis(320));
+            if let Some(ref ico) = ico_for_thread {
+                apply_mini_app_icon_hwnd(raw, ico);
+            }
         });
     }
 
