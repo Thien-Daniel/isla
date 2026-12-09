@@ -6,6 +6,10 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use isla_auth::{
+    get_google_auth_status, run_google_pkce_sign_in, save_stored_client_config,
+    sign_out_google_account, AccountProfile, GoogleAuthStatus,
+};
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
     configure_notch_overlay_hwnd, inspect_clipboard_preview, open_windows_settings,
@@ -63,7 +67,7 @@ impl MiniAppId {
             Self::Reminders => (780.0, 560.0),
             Self::Notes => (860.0, 540.0),
             Self::Calendar => (1040.0, 620.0),
-            Self::Settings => (700.0, 500.0),
+            Self::Settings => (760.0, 560.0),
         }
     }
 }
@@ -256,6 +260,31 @@ fn resize_mini_window(
     }
 
     Ok(())
+}
+
+#[tauri::command]
+fn get_google_account() -> GoogleAuthStatus {
+    get_google_auth_status()
+}
+
+#[tauri::command]
+fn save_google_oauth_client(
+    client_id: String,
+    client_secret: Option<String>,
+) -> Result<GoogleAuthStatus, String> {
+    save_stored_client_config(client_id, client_secret).map_err(|e| e.to_string())?;
+    Ok(get_google_auth_status())
+}
+
+#[tauri::command]
+async fn start_google_sign_in() -> Result<AccountProfile, String> {
+    run_google_pkce_sign_in().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sign_out_google() -> Result<GoogleAuthStatus, String> {
+    sign_out_google_account().map_err(|e| e.to_string())?;
+    Ok(get_google_auth_status())
 }
 
 #[tauri::command]
@@ -478,6 +507,10 @@ pub fn run() {
             update_notch_bounds,
             open_mini_app,
             resize_mini_window,
+            get_google_account,
+            save_google_oauth_client,
+            start_google_sign_in,
+            sign_out_google,
             quit_isla,
         ])
         .run(tauri::generate_context!())

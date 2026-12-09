@@ -319,6 +319,9 @@ export function WeatherApp() {
   }
 
   function openSettings() {
+    try {
+      localStorage.setItem("isla.settings.initial_tab", "weather");
+    } catch {}
     if (IS_TAURI) {
       void invoke("open_mini_app", { id: "settings" }).catch(() => {});
     } else {

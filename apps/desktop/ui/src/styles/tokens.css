@@ -71,7 +71,7 @@
   --notch-battery-h: 80px;
   --notch-battery-r: 40px;
 
-  --notch-launcher-w: 416px;
+  --notch-launcher-w: 448px;
 
   --notch-hud-w: 356px;
   --notch-hud-h: 74px;
@@ -81,8 +81,8 @@
   --notch-copy-h: 74px;
   --notch-copy-r: 37px;
 
-  --notch-launcher-h: 82px;
-  --notch-launcher-r: 41px;
+  --notch-launcher-h: 88px;
+  --notch-launcher-r: 44px;
 
   --notch-playdeck-w: 356px;
   --notch-playdeck-h: 164px;

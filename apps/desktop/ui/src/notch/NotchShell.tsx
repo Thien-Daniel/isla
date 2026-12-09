@@ -43,6 +43,15 @@ import {
   WindowSnapZoneIcon,
 } from "./icons";
 import {
+  CalculatorAppIcon,
+  LiveCalendarAppIcon,
+  LiveClockAppIcon,
+  LiveWeatherAppIcon,
+  NotesAppIcon,
+  RemindersAppIcon,
+  SettingsAppIcon,
+} from "./AppIcons";
+import {
   ArrowDirection,
   BatteryStatusSnapshot,
   BluetoothAudioSnapshot,
@@ -93,14 +102,31 @@ const DEV_DEMO_BLUETOOTH: BluetoothAudioSnapshot = {
   battery_percent: 90,
 };
 
-const MINI_APP_DOCK: Array<{ id: MiniAppId; label: string; bg: string; glyph: string }> = [
-  { id: "calculator", label: "Calc", bg: "linear-gradient(180deg, #3A3A3C, #1C1C1E)", glyph: "±" },
-  { id: "weather", label: "Weather", bg: "linear-gradient(180deg, #38BDF8, #0284C7)", glyph: "☀" },
-  { id: "notes", label: "Notes", bg: "linear-gradient(180deg, #FDE047, #F59E0B)", glyph: "✎" },
-  { id: "reminders", label: "Tasks", bg: "linear-gradient(180deg, #F8FAFC, #CBD5E1)", glyph: "✓" },
-  { id: "calendar", label: "Calendar", bg: "linear-gradient(180deg, #EF4444, #B91C1C)", glyph: "31" },
-  { id: "settings", label: "Settings", bg: "linear-gradient(180deg, #71717A, #3F3F46)", glyph: "⚙" },
+const MINI_APP_DOCK: Array<{ id: MiniAppId; label: string }> = [
+  { id: "calculator", label: "Máy tính" },
+  { id: "weather", label: "Thời tiết" },
+  { id: "notes", label: "Ghi chú" },
+  { id: "reminders", label: "Lời nhắc" },
+  { id: "calendar", label: "Lịch" },
+  { id: "settings", label: "Cài đặt" },
 ];
+
+function renderDockIcon(id: MiniAppId) {
+  switch (id) {
+    case "calculator":
+      return <CalculatorAppIcon size={38} />;
+    case "weather":
+      return <LiveWeatherAppIcon size={38} />;
+    case "notes":
+      return <NotesAppIcon size={38} />;
+    case "reminders":
+      return <RemindersAppIcon size={38} />;
+    case "calendar":
+      return <LiveCalendarAppIcon size={38} />;
+    case "settings":
+      return <SettingsAppIcon size={38} />;
+  }
+}
 
 const DIAL_TICKS = Array.from({ length: 60 }, (_, i) => i + 1);
 const DIAL_STEP_PX = 12;
@@ -1476,7 +1502,7 @@ export function NotchShell() {
               </div>
             </Show>
 
-            {/* macOS Mini-App Quick Launcher (Right-Click on Notch) */}
+            {/* macOS Mini-App Quick Launcher (Right-Click on Notch — 1:1 Live Squircle Icons) */}
             <Show when={visualState() === "launcher"}>
               <div class="isla-launcher-card" onClick={(e) => e.stopPropagation()}>
                 <button
@@ -1485,15 +1511,12 @@ export function NotchShell() {
                     e.stopPropagation();
                     openExpanded(timerActive() ? "timer_running" : "timer_setup");
                   }}
-                  title="Timer"
+                  title="Đồng hồ & Hẹn giờ"
                 >
-                  <span
-                    class="isla-app-icon-box"
-                    style={{ background: "linear-gradient(180deg, #FF9F0A, #D97706)" }}
-                  >
-                    ⏱
+                  <span class="isla-app-icon-box">
+                    <LiveClockAppIcon size={38} />
                   </span>
-                  <span class="isla-app-tile-label">Timer</span>
+                  <span class="isla-app-tile-label">Đồng hồ</span>
                 </button>
                 <For each={MINI_APP_DOCK}>
                   {(item) => (
@@ -1502,8 +1525,8 @@ export function NotchShell() {
                       onClick={(e) => launchMiniApp(item.id, e)}
                       title={item.label}
                     >
-                      <span class="isla-app-icon-box" style={{ background: item.bg }}>
-                        {item.glyph}
+                      <span class="isla-app-icon-box">
+                        {renderDockIcon(item.id)}
                       </span>
                       <span class="isla-app-tile-label">{item.label}</span>
                     </button>

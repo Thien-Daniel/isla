@@ -1,0 +1,513 @@
+/*
+ * iSla System Settings — 1:1 macOS Sequoia/Tahoe Dark Settings Style
+ * 100% Clean-Room MIT
+ */
+
+.set-shell {
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  background: #191a1d;
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  overflow: hidden;
+  cursor: default;
+}
+
+.set-shell button {
+  outline: none;
+  cursor: default;
+}
+
+/* ============================================================================
+   Left Sidebar (238px — 1:1 Image 8)
+   ============================================================================ */
+.set-sidebar {
+  width: 238px;
+  flex-shrink: 0;
+  height: 100%;
+  background: #202124;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+}
+
+.set-sidebar-top {
+  height: 40px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.set-search-wrap {
+  padding: 2px 12px 12px;
+  flex-shrink: 0;
+}
+
+.set-search-box {
+  height: 32px;
+  border-radius: 16px;
+  background: #2b2c30;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 0 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.set-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #f5f5f7;
+  font-size: 13px;
+  outline: none;
+  user-select: text;
+}
+
+.set-search-input::placeholder {
+  color: rgba(235, 235, 245, 0.45);
+}
+
+/* Account Card (1:1 Sebastian__ / Google Sign-In slot) */
+.set-account-card {
+  margin: 0 10px 12px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: none;
+  background: transparent;
+  color: #f5f5f7;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: background 110ms ease;
+}
+
+.set-account-card:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.set-account-card.is-active {
+  background: #0a84ff;
+}
+
+.set-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.set-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.set-account-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.set-account-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.set-account-sub {
+  font-size: 11.5px;
+  color: rgba(235, 235, 245, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.set-account-card.is-active .set-account-sub {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* Sidebar Navigation List */
+.set-nav-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.set-nav-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.set-nav-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+}
+
+.set-nav-spacer {
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.set-nav-row {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: rgba(245, 245, 247, 0.9);
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  transition: background 90ms ease;
+}
+
+.set-nav-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.set-nav-row.is-active {
+  background: #0a84ff;
+  color: #ffffff;
+}
+
+.set-nav-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  flex-shrink: 0;
+  color: #ffffff;
+}
+
+/* ============================================================================
+   Right Detail Pane (1:1 Image 8)
+   ============================================================================ */
+.set-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #18191c;
+}
+
+.set-header {
+  height: 52px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.set-history-pill {
+  height: 30px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.set-hist-btn {
+  width: 30px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: rgba(245, 245, 247, 0.85);
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.set-hist-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.set-hist-btn:disabled {
+  color: rgba(235, 235, 245, 0.25);
+}
+
+.set-hist-sep {
+  width: 1px;
+  height: 15px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.set-header-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.set-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 22px 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+.set-content::-webkit-scrollbar {
+  width: 5px;
+}
+
+.set-content::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+
+/* Grouped Section Label (Image 8: "Mạng đã biết", "Mạng khác") */
+.set-group-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(245, 245, 247, 0.9);
+  margin: 18px 0 8px 4px;
+}
+
+/* Grouped Card Container (Image 8 dark rounded box) */
+.set-card {
+  border-radius: 12px;
+  background: #232428;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  overflow: hidden;
+}
+
+.set-hero-top {
+  padding: 14px 16px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.set-hero-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.set-hero-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.set-row {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+.set-card > .set-row:first-child {
+  border-top: none;
+}
+
+.set-row-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.set-row-title {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: #f5f5f7;
+  line-height: 1.3;
+}
+
+.set-row-sub {
+  font-size: 12px;
+  color: rgba(235, 235, 245, 0.54);
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+.set-status-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(235, 235, 245, 0.68);
+  margin-top: 3px;
+}
+
+.set-dot-green {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #30d158;
+  display: inline-block;
+}
+
+.set-dot-gray {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(235, 235, 245, 0.35);
+  display: inline-block;
+}
+
+/* Apple Blue Pill Toggle Switch (1:1 Image 8) */
+.set-switch {
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  border: none;
+  background: #48494e;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  transition: background 160ms ease;
+}
+
+.set-switch.is-on {
+  background: #0a84ff;
+}
+
+.set-switch-knob {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transform: translateX(0);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.set-switch.is-on .set-switch-knob {
+  transform: translateX(18px);
+}
+
+/* Pill Action Buttons (Image 8: "Chi tiết...") */
+.set-pill-btn {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #36373c;
+  color: #f5f5f7;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 110ms ease;
+}
+
+.set-pill-btn:hover:not(:disabled) {
+  background: #45474e;
+}
+
+.set-pill-btn:disabled {
+  opacity: 0.5;
+}
+
+.set-pill-btn.is-blue {
+  background: #0a84ff;
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.set-pill-btn.is-blue:hover:not(:disabled) {
+  background: #2091ff;
+}
+
+.set-pill-btn.is-google {
+  background: #ffffff;
+  color: #1c1c1e;
+  border-color: rgba(255, 255, 255, 0.4);
+  font-weight: 600;
+  height: 32px;
+  padding: 0 16px;
+}
+
+.set-pill-btn.is-google:hover:not(:disabled) {
+  background: #f0f0f5;
+}
+
+.set-pill-btn.is-danger {
+  background: rgba(255, 69, 58, 0.18);
+  border-color: rgba(255, 69, 58, 0.36);
+  color: #ff6961;
+}
+
+.set-pill-btn.is-danger:hover {
+  background: rgba(255, 69, 58, 0.28);
+}
+
+/* Sliders & Inputs */
+.set-slider {
+  width: 170px;
+  accent-color: #0a84ff;
+}
+
+.set-input {
+  width: 100%;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: #1a1b1f;
+  color: #ffffff;
+  padding: 0 10px;
+  font-size: 12.5px;
+  outline: none;
+  user-select: text;
+}
+
+.set-input:focus {
+  border-color: #0a84ff;
+}
+
+.set-msg-ok {
+  font-size: 12px;
+  color: #30d158;
+  font-weight: 500;
+}
+
+.set-msg-err {
+  font-size: 12px;
+  color: #ff6961;
+  line-height: 1.4;
+}

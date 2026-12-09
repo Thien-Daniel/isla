@@ -4,30 +4,39 @@
 //! - Uses system browser OAuth 2.0 Authorization Code Flow with PKCE (RFC 7636)
 //!   and an ephemeral `127.0.0.1` loopback listener.
 //! - Natively supports Google 2FA, Passkeys, and Hardware Security Keys without
-//!   Isla ever handling user credentials.
-//! - Tokens are stored exclusively inside the OS credential vault (Windows Credential Manager),
-//!   never written to plaintext JSON files.
+//!   iSla ever handling user passwords.
+//! - Tokens and OAuth client credentials are stored exclusively inside the OS
+//!   credential vault (Windows Credential Manager), never hardcoded in Git.
 
+use std::time::Duration;
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, Utc};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
-/// Minimal least-privilege Google OAuth scopes required by Isla's synced mini-apps.
+const KEYRING_SERVICE: &str = "app.isla.desktop";
+const KEY_TOKENS: &str = "google_oauth_tokens";
+const KEY_PROFILE: &str = "google_account_profile";
+const KEY_CLIENT_CFG: &str = "google_oauth_client_cfg";
+
+/// Minimal least-privilege Google OAuth scopes required by iSla's synced mini-apps.
 pub const GOOGLE_SCOPES: &[&str] = &[
     "openid",
     "email",
     "profile",
-    // Calendar mini-app (read/write events)
     "https://www.googleapis.com/auth/calendar.events",
-    // Reminders mini-app (Google Tasks)
     "https://www.googleapis.com/auth/tasks",
-    // Notes mini-app (isolated hidden appDataFolder — cannot see user's personal Drive files!)
     "https://www.googleapis.com/auth/drive.appdata",
 ];
 
 #[derive(Debug, Error)]
 pub enum AuthError {
-    #[error("missing ISLA_GOOGLE_CLIENT_ID configuration")]
+    #[error("chưa cấu hình Google OAuth Desktop Client ID")]
     MissingClientId,
     #[error("OAuth PKCE flow failed: {0}")]
     OAuthFlowFailed(String),
@@ -37,10 +46,17 @@ pub enum AuthError {
     NotSignedIn,
 }
 
-/// Public client configuration (no hardcoded secret required for desktop PKCE).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredClientConfig {
+    pub client_id: String,
+    pub client_secret: Option<String>,
+}
+
+/// Public client configuration (loaded from env or OS Credential Manager).
 #[derive(Debug, Clone)]
 pub struct GoogleOAuthConfig {
     pub client_id: String,
+    pub client_secret: Option<String>,
     pub scopes: Vec<String>,
 }
 
@@ -51,10 +67,30 @@ impl GoogleOAuthConfig {
         if client_id.trim().is_empty() || client_id.contains("your-google-desktop-client-id") {
             return Err(AuthError::MissingClientId);
         }
+        let client_secret = std::env::var("ISLA_GOOGLE_CLIENT_SECRET")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
         Ok(Self {
-            client_id,
+            client_id: client_id.trim().to_string(),
+            client_secret,
             scopes: GOOGLE_SCOPES.iter().map(|s| (*s).to_string()).collect(),
         })
+    }
+
+    pub fn load_active() -> Result<Self, AuthError> {
+        if let Ok(env_cfg) = Self::from_env() {
+            return Ok(env_cfg);
+        }
+        if let Ok(Some(saved)) = load_stored_client_config() {
+            if !saved.client_id.trim().is_empty() {
+                return Ok(Self {
+                    client_id: saved.client_id.trim().to_string(),
+                    client_secret: saved.client_secret.filter(|s| !s.trim().is_empty()),
+                    scopes: GOOGLE_SCOPES.iter().map(|s| (*s).to_string()).collect(),
+                });
+            }
+        }
+        Err(AuthError::MissingClientId)
     }
 }
 
@@ -68,6 +104,13 @@ pub struct AccountProfile {
     pub connected_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoogleAuthStatus {
+    pub profile: Option<AccountProfile>,
+    pub has_client_id: bool,
+    pub client_id_hint: Option<String>,
+}
+
 /// Token bundle persisted ONLY inside the OS Keychain / Windows Credential Manager.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecretTokenBundle {
@@ -76,19 +119,15 @@ pub struct SecretTokenBundle {
     pub expires_at: DateTime<Utc>,
 }
 
-/// Supported BYO-AI (Bring Your Own API Key) providers accessible from the iSla Notch.
-/// API keys are stored strictly in the OS credential vault, never in plaintext config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiProviderKind {
     Gemini,
     OpenAi,
     Anthropic,
-    /// Local Ollama / LM Studio / custom OpenAI-compatible endpoint.
     CustomOpenAiCompatible,
 }
 
-/// Non-secret metadata for a user-configured AI provider (the API key lives in `TokenVault`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiProviderProfile {
     pub id: String,
@@ -99,7 +138,6 @@ pub struct AiProviderProfile {
     pub has_api_key_stored: bool,
 }
 
-/// Trait abstracting secure OS-level secret storage (implemented via `keyring` in Phase 3).
 pub trait TokenVault: Send + Sync {
     fn save_tokens(&self, account_key: &str, bundle: &SecretTokenBundle) -> Result<(), AuthError>;
     fn load_tokens(&self, account_key: &str) -> Result<Option<SecretTokenBundle>, AuthError>;
@@ -107,4 +145,373 @@ pub trait TokenVault: Send + Sync {
     fn save_api_key(&self, secret_key: &str, api_key: &str) -> Result<(), AuthError>;
     fn load_api_key(&self, secret_key: &str) -> Result<Option<String>, AuthError>;
     fn delete_api_key(&self, secret_key: &str) -> Result<(), AuthError>;
+}
+
+/// Native OS Keyring / Windows Credential Manager vault implementation.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OsKeyringVault;
+
+impl OsKeyringVault {
+    fn set_secret(key: &str, value: &str) -> Result<(), AuthError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, key)
+            .map_err(|e| AuthError::KeyringError(e.to_string()))?;
+        entry
+            .set_password(value)
+            .map_err(|e| AuthError::KeyringError(e.to_string()))
+    }
+
+    fn get_secret(key: &str) -> Result<Option<String>, AuthError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, key)
+            .map_err(|e| AuthError::KeyringError(e.to_string()))?;
+        match entry.get_password() {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(AuthError::KeyringError(e.to_string())),
+        }
+    }
+
+    fn delete_secret(key: &str) -> Result<(), AuthError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, key)
+            .map_err(|e| AuthError::KeyringError(e.to_string()))?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(AuthError::KeyringError(e.to_string())),
+        }
+    }
+}
+
+impl TokenVault for OsKeyringVault {
+    fn save_tokens(&self, account_key: &str, bundle: &SecretTokenBundle) -> Result<(), AuthError> {
+        let json =
+            serde_json::to_string(bundle).map_err(|e| AuthError::KeyringError(e.to_string()))?;
+        Self::set_secret(account_key, &json)
+    }
+
+    fn load_tokens(&self, account_key: &str) -> Result<Option<SecretTokenBundle>, AuthError> {
+        let Some(raw) = Self::get_secret(account_key)? else {
+            return Ok(None);
+        };
+        let parsed = serde_json::from_str(&raw).map_err(|e| AuthError::KeyringError(e.to_string()))?;
+        Ok(Some(parsed))
+    }
+
+    fn delete_tokens(&self, account_key: &str) -> Result<(), AuthError> {
+        Self::delete_secret(account_key)
+    }
+
+    fn save_api_key(&self, secret_key: &str, api_key: &str) -> Result<(), AuthError> {
+        Self::set_secret(secret_key, api_key)
+    }
+
+    fn load_api_key(&self, secret_key: &str) -> Result<Option<String>, AuthError> {
+        Self::get_secret(secret_key)
+    }
+
+    fn delete_api_key(&self, secret_key: &str) -> Result<(), AuthError> {
+        Self::delete_secret(secret_key)
+    }
+}
+
+pub fn save_stored_client_config(
+    client_id: String,
+    client_secret: Option<String>,
+) -> Result<(), AuthError> {
+    let clean_id = client_id.trim().to_string();
+    if clean_id.is_empty() {
+        return OsKeyringVault::delete_secret(KEY_CLIENT_CFG);
+    }
+    let cfg = StoredClientConfig {
+        client_id: clean_id,
+        client_secret: client_secret
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+    };
+    let json = serde_json::to_string(&cfg).map_err(|e| AuthError::KeyringError(e.to_string()))?;
+    OsKeyringVault::set_secret(KEY_CLIENT_CFG, &json)
+}
+
+pub fn load_stored_client_config() -> Result<Option<StoredClientConfig>, AuthError> {
+    let Some(raw) = OsKeyringVault::get_secret(KEY_CLIENT_CFG)? else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_str(&raw).ok())
+}
+
+pub fn load_saved_google_profile() -> Option<AccountProfile> {
+    let raw = OsKeyringVault::get_secret(KEY_PROFILE).ok()??;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn get_google_auth_status() -> GoogleAuthStatus {
+    let profile = load_saved_google_profile();
+    let cfg = GoogleOAuthConfig::load_active().ok();
+    let client_id_hint = cfg.as_ref().map(|c| {
+        let id = &c.client_id;
+        if id.len() > 16 {
+            format!("{}…{}", &id[..8], &id[id.len() - 8..])
+        } else {
+            id.clone()
+        }
+    });
+    GoogleAuthStatus {
+        profile,
+        has_client_id: cfg.is_some(),
+        client_id_hint,
+    }
+}
+
+pub fn sign_out_google_account() -> Result<(), AuthError> {
+    let _ = OsKeyringVault::delete_secret(KEY_TOKENS);
+    let _ = OsKeyringVault::delete_secret(KEY_PROFILE);
+    Ok(())
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        let safe = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
+        if safe {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn generate_pkce_verifier() -> String {
+    let mut buf = [0u8; 48];
+    rand::thread_rng().fill_bytes(&mut buf);
+    URL_SAFE_NO_PAD.encode(buf)
+}
+
+fn open_system_browser(url: &str) -> Result<(), AuthError> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn()
+            .map_err(|e| AuthError::OAuthFlowFailed(format!("không thể mở trình duyệt: {e}")))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        Err(AuthError::OAuthFlowFailed("chỉ hỗ trợ mở trình duyệt trên Windows".into()))
+    }
+}
+
+#[derive(Deserialize)]
+struct GoogleTokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct GoogleUserInfo {
+    email: Option<String>,
+    name: Option<String>,
+    picture: Option<String>,
+}
+
+/// Runs a full RFC 7636 OAuth 2.0 PKCE sign-in flow in the user's system browser (2FA-safe),
+/// fetches Google name/email/avatar, and persists tokens strictly in Windows Credential Manager.
+pub async fn run_google_pkce_sign_in() -> Result<AccountProfile, AuthError> {
+    let cfg = GoogleOAuthConfig::load_active()?;
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| AuthError::OAuthFlowFailed(format!("bind loopback failed: {e}")))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?
+        .port();
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+
+    let verifier = generate_pkce_verifier();
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let state_token = generate_pkce_verifier();
+
+    let scope_str = cfg.scopes.join(" ");
+    let auth_url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
+        percent_encode(&cfg.client_id),
+        percent_encode(&redirect_uri),
+        percent_encode(&scope_str),
+        percent_encode(&challenge),
+        percent_encode(&state_token),
+    );
+
+    open_system_browser(&auth_url)?;
+
+    // Wait up to 3 minutes for the browser loopback callback
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(180), listener.accept())
+        .await
+        .map_err(|_| AuthError::OAuthFlowFailed("Hết thời gian chờ đăng nhập Google (3 phút).".into()))?
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    let mut req_buf = [0u8; 4096];
+    let n = stream
+        .read(&mut req_buf)
+        .await
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+    let req_str = String::from_utf8_lossy(&req_buf[..n]);
+    let first_line = req_str.lines().next().unwrap_or("");
+    let path_part = first_line.split_whitespace().nth(1).unwrap_or("");
+    let query = path_part.split_once('?').map(|(_, q)| q).unwrap_or("");
+
+    let mut code: Option<String> = None;
+    let mut returned_state: Option<String> = None;
+    let mut oauth_err: Option<String> = None;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "code" => code = Some(percent_decode(v)),
+                "state" => returned_state = Some(percent_decode(v)),
+                "error" => oauth_err = Some(percent_decode(v)),
+                _ => {}
+            }
+        }
+    }
+
+    let html_body = if oauth_err.is_none() && code.is_some() {
+        "<!doctype html><html><meta charset='utf-8'><body style='font-family:system-ui;background:#18191c;color:#f5f5f7;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>Đăng nhập Google thành công</h2><p style='opacity:.75'>Bạn có thể đóng tab này và quay lại ứng dụng iSla.</p></div></body></html>"
+    } else {
+        "<!doctype html><html><meta charset='utf-8'><body style='font-family:system-ui;background:#18191c;color:#ff6961;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>Đăng nhập bị hủy hoặc thất bại</h2><p style='opacity:.75;color:#f5f5f7'>Vui lòng quay lại iSla và thử lại.</p></div></body></html>"
+    };
+    let http_resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        html_body.len(),
+        html_body
+    );
+    let _ = stream.write_all(http_resp.as_bytes()).await;
+    let _ = stream.shutdown().await;
+
+    if let Some(err) = oauth_err {
+        return Err(AuthError::OAuthFlowFailed(format!("Google từ chối: {err}")));
+    }
+    if returned_state.as_deref() != Some(state_token.as_str()) {
+        return Err(AuthError::OAuthFlowFailed("CSRF state không khớp.".into()));
+    }
+    let auth_code = code.ok_or_else(|| AuthError::OAuthFlowFailed("Thiếu authorization code.".into()))?;
+
+    // Exchange code + PKCE verifier for access/refresh tokens
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    let mut body_parts = vec![
+        format!("client_id={}", percent_encode(&cfg.client_id)),
+        format!("code={}", percent_encode(&auth_code)),
+        format!("code_verifier={}", percent_encode(&verifier)),
+        "grant_type=authorization_code".to_string(),
+        format!("redirect_uri={}", percent_encode(&redirect_uri)),
+    ];
+    if let Some(sec) = cfg.client_secret {
+        body_parts.push(format!("client_secret={}", percent_encode(&sec)));
+    }
+    let form_body = body_parts.join("&");
+
+    let tok_res = http
+        .post("https://oauth2.googleapis.com/token")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(form_body)
+        .send()
+        .await
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    if !tok_res.status().is_success() {
+        let body = tok_res.text().await.unwrap_or_default();
+        return Err(AuthError::OAuthFlowFailed(format!(
+            "Đổi token thất bại: {body}"
+        )));
+    }
+    let tok: GoogleTokenResponse = tok_res
+        .json()
+        .await
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    // Fetch real Google user profile (name, email, avatar)
+    let info_res = http
+        .get("https://openidconnect.googleapis.com/v1/userinfo")
+        .bearer_auth(&tok.access_token)
+        .send()
+        .await
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    let info: GoogleUserInfo = info_res
+        .json()
+        .await
+        .map_err(|e| AuthError::OAuthFlowFailed(e.to_string()))?;
+
+    // Inline Google avatar as base64 data URL so it works offline & with zero CSP friction
+    let mut avatar_data_url = info.picture.clone();
+    if let Some(pic_url) = info.picture.as_deref() {
+        if let Ok(img_resp) = http.get(pic_url).send().await {
+            if img_resp.status().is_success() {
+                let mime = img_resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("image/jpeg")
+                    .to_string();
+                if let Ok(bytes) = img_resp.bytes().await {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    avatar_data_url = Some(format!("data:{mime};base64,{b64}"));
+                }
+            }
+        }
+    }
+
+    let expires_at = Utc::now() + chrono::Duration::seconds(tok.expires_in.unwrap_or(3600));
+    let bundle = SecretTokenBundle {
+        access_token: tok.access_token,
+        refresh_token: tok.refresh_token,
+        expires_at,
+    };
+    OsKeyringVault.save_tokens(KEY_TOKENS, &bundle)?;
+
+    let email = info.email.unwrap_or_else(|| "google-user@gmail.com".to_string());
+    let display_name = info
+        .name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| email.split('@').next().unwrap_or("Google User").to_string());
+
+    let profile = AccountProfile {
+        provider: "google".to_string(),
+        email,
+        display_name,
+        avatar_url: avatar_data_url,
+        connected_at: Utc::now(),
+    };
+    if let Ok(profile_json) = serde_json::to_string(&profile) {
+        let _ = OsKeyringVault::set_secret(KEY_PROFILE, &profile_json);
+    }
+
+    Ok(profile)
 }
