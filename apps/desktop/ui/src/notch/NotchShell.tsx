@@ -232,6 +232,9 @@ export function NotchShell() {
   const [isScrubbing, setIsScrubbing] = createSignal(false);
 
   const [expandedTarget, setExpandedTarget] = createSignal<ExpandedOverlay>("none");
+  // Priority boot gate: keep all compact features (mic dot, media, BT, call) & HUD popups
+  // hidden until the ~5.5s handwritten "Welcome to iSla" calligraphy finishes completely.
+  const [welcomeBootLocked, setWelcomeBootLocked] = createSignal<boolean>(IS_TAURI);
   // "Co lại rồi dãn ra" (Squish-then-Bloom) flags
   const [squishing, setSquishing] = createSignal(false);
   const [blooming, setBlooming] = createSignal(false);
@@ -299,6 +302,7 @@ export function NotchShell() {
   });
 
   const underlyingCompactState = createMemo<NotchVisualState>(() => {
+    if (welcomeBootLocked()) return "normal";
     const m = media();
     const mt = meeting();
     const bt = bluetooth();
@@ -456,6 +460,10 @@ export function NotchShell() {
     if (current === "call_left" && media() && meeting()) {
       setExpandedTarget("none");
       return;
+    }
+
+    if (current === "hud_welcome" && welcomeBootLocked()) {
+      setWelcomeBootLocked(false);
     }
 
     const targetAfter = underlyingCompactState();
@@ -737,13 +745,14 @@ export function NotchShell() {
 
     if (!IS_TAURI) return;
 
-    // Suppress transient OS status popups (Wi-Fi, Airplane, Battery, already-connected BT/Privacy)
-    // while initial OS state settles right after app launch so the Welcome calligraphy plays cleanly.
-    const startupGraceUntil = performance.now() + 2600;
+    // Suppress all OS status popups & compact features while the startup Welcome calligraphy
+    // animation plays (~5.6s) so nothing (mic dot, Wi-Fi, Airplane, BT, etc.) cuts it off.
+    const startupGraceUntil = performance.now() + 6200;
     let hasHydratedOsSnapshot = false;
 
     const applySnapshot = (snap: LiveOsSnapshot) => {
-      const inStartupWarmup = !hasHydratedOsSnapshot || performance.now() < startupGraceUntil;
+      const inStartupWarmup =
+        welcomeBootLocked() || !hasHydratedOsSnapshot || performance.now() < startupGraceUntil;
       hasHydratedOsSnapshot = true;
 
       setMedia(snap.media);
@@ -871,6 +880,13 @@ export function NotchShell() {
     };
 
     const applyHudEvent = (ev: SystemHudEventPayload) => {
+      // Never let background system HUDs cut off the Welcome calligraphy animation
+      if (
+        ev.kind !== "session_welcome" &&
+        (welcomeBootLocked() || expandedTarget() === "hud_welcome")
+      ) {
+        return;
+      }
       if (ev.kind === "mute") {
         setIsMuted(ev.muted);
         setVolumePct(ev.level);
@@ -915,11 +931,16 @@ export function NotchShell() {
       }
     };
 
-    // Greeting bloom "Welcome to iSla" right when iSla launches
+    // Greeting bloom "Welcome to iSla" right when iSla launches (~5.5s priority animation)
     const startupWelcomeTimer = window.setTimeout(() => {
       setWelcomeReason("startup");
-      triggerSquishBloom("hud_welcome", 5650);
-    }, 550);
+      triggerSquishBloom("hud_welcome", 5500);
+    }, 180);
+
+    // Failsafe unlock after ~6.2s in case Welcome was dismissed or skipped
+    const welcomeUnlockFailsafeTimer = window.setTimeout(() => {
+      if (welcomeBootLocked()) setWelcomeBootLocked(false);
+    }, 6200);
 
     invoke<LiveOsSnapshot | null>("get_live_state")
       .then((snap) => {
@@ -956,6 +977,7 @@ export function NotchShell() {
 
     onCleanup(() => {
       window.clearTimeout(startupWelcomeTimer);
+      window.clearTimeout(welcomeUnlockFailsafeTimer);
       window.clearTimeout(btToastTimer);
       window.clearTimeout(callToastTimer);
       window.clearTimeout(privacyToastTimer);
