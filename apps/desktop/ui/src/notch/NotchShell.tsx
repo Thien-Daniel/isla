@@ -51,6 +51,7 @@ import {
   RemindersAppIcon,
   SettingsAppIcon,
 } from "./AppIcons";
+import { AppleWelcomeIslaEffect } from "./AppleWelcomeIslaEffect";
 import { tr } from "../i18n";
 import {
   ArrowDirection,
@@ -881,14 +882,14 @@ export function NotchShell() {
         triggerSquishBloom("hud_arrows", isSnap ? 1700 : 1450);
       } else if (ev.kind === "session_welcome") {
         setWelcomeReason(ev.reason);
-        triggerSquishBloom("hud_welcome", ev.reason === "lock" ? 2600 : 3400);
+        triggerSquishBloom("hud_welcome", ev.reason === "lock" ? 4700 : 5650);
       }
     };
 
     // Greeting bloom "Welcome to iSla" right when iSla launches
     const startupWelcomeTimer = window.setTimeout(() => {
       setWelcomeReason("startup");
-      triggerSquishBloom("hud_welcome", 3300);
+      triggerSquishBloom("hud_welcome", 5650);
     }, 550);
 
     invoke<LiveOsSnapshot>("get_live_state").then(applySnapshot).catch(() => {});
@@ -1700,27 +1701,13 @@ export function NotchShell() {
               </div>
             </Show>
 
-            {/* 1:1 Welcome to iSla Startup / Unlock / Lock Bloom Pill */}
+            {/* 1:1 Apple "hello"-style Handwritten "Welcome to iSla" Startup / Unlock / Lock Bloom Pill */}
             <Show when={visualState() === "hud_welcome"}>
               <div class="isla-welcome-hud" onClick={() => collapseExpanded()}>
-                <div class="isla-welcome-left">
-                  <img class="isla-welcome-emblem" src={DEFAULT_ARTWORK} alt="iSla" />
-                  <div class="isla-welcome-meta">
-                    <span class="isla-welcome-title">Welcome to iSla</span>
-                    <span class="isla-welcome-sub">
-                      {welcomeReason() === "unlock"
-                        ? tr("Chào mừng trở lại", "Welcome back")
-                        : welcomeReason() === "lock"
-                          ? tr("Khóa phiên làm việc", "Session locked")
-                          : tr("Dynamic Island đã sẵn sàng", "Dynamic Island is ready")}
-                    </span>
-                  </div>
-                </div>
-                <span
-                  class={`isla-welcome-badge ${welcomeReason() === "lock" ? "is-lock" : ""}`}
-                >
-                  {welcomeReason() === "lock" ? "🔒" : "✦"}
-                </span>
+                <AppleWelcomeIslaEffect
+                  speed={welcomeReason() === "lock" ? 0.75 : 0.9}
+                  leadDelay={0.16}
+                />
               </div>
             </Show>
 
