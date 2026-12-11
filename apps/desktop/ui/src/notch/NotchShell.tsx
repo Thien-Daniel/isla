@@ -235,8 +235,10 @@ export function NotchShell() {
   const [squishing, setSquishing] = createSignal(false);
   const [blooming, setBlooming] = createSignal(false);
 
+  const [absorbingSide, setAbsorbingSide] = createSignal(false);
   const [collapsingStage1, setCollapsingStage1] = createSignal(false);
   const [stretchingWings, setStretchingWings] = createSignal(false);
+  const [lastRightBubbleKind, setLastRightBubbleKind] = createSignal<"timer" | "bluetooth">("bluetooth");
   const [hovered, setHovered] = createSignal(false);
   const [useGoo, setUseGoo] = createSignal(false);
   const [localPosition, setLocalPosition] = createSignal(0);
@@ -249,6 +251,7 @@ export function NotchShell() {
   let dialBlurTimer: number | undefined;
   let squishTimer: number | undefined;
   let bloomTimer: number | undefined;
+  let absorbTimer: number | undefined;
   let collapseTimer1: number | undefined;
   let collapseTimer2: number | undefined;
   let gooOffTimer: number | undefined;
@@ -354,15 +357,71 @@ export function NotchShell() {
     );
   }
 
+  function compactTaskCount(state: NotchVisualState): number {
+    switch (state) {
+      case "during_playback_with_call":
+        return 3;
+      case "playing_with_call":
+      case "during_playback":
+      case "call_with_bt":
+        return 2;
+      case "playing":
+      case "call":
+      case "timer_compact":
+      case "connect":
+      case "privacy":
+        return 1;
+      default:
+        return 0;
+    }
+  }
+
   function clearMotionTimers() {
     window.clearTimeout(squishTimer);
     window.clearTimeout(bloomTimer);
+    window.clearTimeout(absorbTimer);
     window.clearTimeout(collapseTimer1);
     window.clearTimeout(collapseTimer2);
     setSquishing(false);
     setBlooming(false);
+    setAbsorbingSide(false);
     setCollapsingStage1(false);
     setStretchingWings(false);
+  }
+
+  /**
+   * 3-Beat Apple Dynamic Island transition when an outer/adjacent live task turns off
+   * while ≥1 other task remains active (e.g., Call ends while Music is playing):
+   * - Beat 1 (180ms): Outer circular bubble sucks into the main island pill (Jelly Goo active).
+   * - Beat 2 (205ms): Entire island retracts cleanly into the base `normal` pill.
+   * - Beat 3 (360ms): Island springs smoothly back out to reveal the remaining task(s) in full.
+   */
+  function triggerTaskDropRetractRebloom(hadSideBubble: boolean) {
+    clearMotionTimers();
+    if (hadSideBubble) {
+      setUseGoo(true);
+      setAbsorbingSide(true);
+      absorbTimer = window.setTimeout(() => {
+        setAbsorbingSide(false);
+        setCollapsingStage1(true);
+        collapseTimer1 = window.setTimeout(() => {
+          setCollapsingStage1(false);
+          setStretchingWings(true);
+          collapseTimer2 = window.setTimeout(() => {
+            setStretchingWings(false);
+          }, 360);
+        }, 205);
+      }, 180);
+    } else {
+      setCollapsingStage1(true);
+      collapseTimer1 = window.setTimeout(() => {
+        setCollapsingStage1(false);
+        setStretchingWings(true);
+        collapseTimer2 = window.setTimeout(() => {
+          setStretchingWings(false);
+        }, 360);
+      }, 205);
+    }
   }
 
   /**
@@ -542,10 +601,42 @@ export function NotchShell() {
     openExpanded(rightBubbleKind() === "timer" ? "timer_running_right" : "timer_running");
   }
 
+  // Track last active right-bubble kind so the departing icon stays intact while absorbing
+  createEffect(() => {
+    const k = rightBubbleKind();
+    if (k) setLastRightBubbleKind(k);
+  });
+
+  // Watch compact live-activity drops (e.g., Call / Timer / Bluetooth turns off while Music remains):
+  // Absorb side circle -> retract entire island to base pill -> re-bloom remaining task(s) cleanly!
+  let prevCompactState: NotchVisualState | null = null;
+  let prevRightKind: "timer" | "bluetooth" | null = null;
+  createEffect(() => {
+    const nextCompact = underlyingCompactState();
+    const nextRight = rightBubbleKind();
+    const prevCompact = prevCompactState;
+    const oldRight = prevRightKind;
+    prevCompactState = nextCompact;
+    prevRightKind = nextRight;
+
+    if (!prevCompact) return;
+    if (expandedTarget() !== "none") return;
+
+    const prevCount = compactTaskCount(prevCompact);
+    const nextCount = compactTaskCount(nextCompact);
+    const timerDroppedToBt =
+      prevCompact === nextCompact && oldRight === "timer" && nextRight === "bluetooth";
+
+    if ((prevCount > nextCount && nextCount >= 1) || timerDroppedToBt) {
+      triggerTaskDropRetractRebloom(hasAdjacentSideBubble(prevCompact));
+    }
+  });
+
   createEffect(() => {
     const state = visualState();
     window.clearTimeout(gooOffTimer);
     if (
+      absorbingSide() ||
       state === "during_playback" ||
       state === "during_playback_with_call" ||
       state === "playing_with_call" ||
@@ -584,6 +675,7 @@ export function NotchShell() {
 
   createEffect(() => {
     visualState();
+    absorbingSide();
     hovered();
     syncBoundsForDuration(660);
   });
@@ -649,7 +741,7 @@ export function NotchShell() {
         !nowMeetingKey &&
         (expandedTarget() === "call_card" || expandedTarget() === "call_left")
       ) {
-        setExpandedTarget("none");
+        collapseExpanded();
       }
       lastMeetingKey = nowMeetingKey;
 
@@ -676,7 +768,7 @@ export function NotchShell() {
         !nextPriv.location &&
         expandedTarget() === "privacy_alert"
       ) {
-        setExpandedTarget("none");
+        collapseExpanded();
       }
 
       const bt = snap.bluetooth;
@@ -697,7 +789,7 @@ export function NotchShell() {
         !nowKey &&
         (expandedTarget() === "connected" || expandedTarget() === "connected_right")
       ) {
-        setExpandedTarget("none");
+        collapseExpanded();
       }
       lastBtDeviceKey = nowKey;
 
@@ -1271,6 +1363,7 @@ export function NotchShell() {
           hovered() ? "is-hovered" : "",
           useGoo() ? "use-goo" : "",
           blooming() ? "is-blooming" : "",
+          absorbingSide() ? "is-absorbing-side" : "",
           collapsingStage1() ? "is-collapsing-stage1" : "",
           stretchingWings() ? "is-stretching-wings" : "",
         ]
@@ -1953,7 +2046,7 @@ export function NotchShell() {
                   when={visualState() === "connected_right" && bluetooth()}
                   fallback={
                     <Show
-                      when={rightBubbleKind() === "timer"}
+                      when={(rightBubbleKind() ?? lastRightBubbleKind()) === "timer"}
                       fallback={<EarbudsIcon size={21} />}
                     >
                       <TimerDialIcon size={19} />

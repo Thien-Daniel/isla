@@ -103,12 +103,53 @@
     border-radius 280ms var(--ease-radius);
 }
 
+/* Beat 1 of Task-Drop Absorb -> Retract -> Rebloom:
+   Hold main pill at split width while the departing side circle sucks cleanly into it */
+.isla-notch-cluster.is-absorbing-side[data-state="playing"] .isla-pill-shape,
+.isla-notch-cluster.is-absorbing-side[data-state="playing"] .isla-pill-content,
+.isla-notch-cluster.is-absorbing-side[data-state="call"] .isla-pill-shape,
+.isla-notch-cluster.is-absorbing-side[data-state="call"] .isla-pill-content,
+.isla-notch-cluster.is-absorbing-side[data-state="timer_compact"] .isla-pill-shape,
+.isla-notch-cluster.is-absorbing-side[data-state="timer_compact"] .isla-pill-content,
+.isla-notch-cluster.is-absorbing-side[data-state="connect"] .isla-pill-shape,
+.isla-notch-cluster.is-absorbing-side[data-state="connect"] .isla-pill-content {
+  width: var(--notch-split-pill-w);
+  height: var(--notch-compact-h);
+  border-radius: var(--notch-compact-r);
+}
+
+.isla-notch-cluster.is-absorbing-side .isla-left-bubble-shape,
+.isla-notch-cluster.is-absorbing-side .isla-left-bubble-content,
+.isla-notch-cluster.is-absorbing-side .isla-bubble-shape,
+.isla-notch-cluster.is-absorbing-side .isla-bubble-content {
+  transition:
+    width 175ms cubic-bezier(0.36, 0, 0.2, 1),
+    height 175ms cubic-bezier(0.36, 0, 0.2, 1),
+    margin-left 175ms cubic-bezier(0.36, 0, 0.2, 1),
+    margin-right 175ms cubic-bezier(0.36, 0, 0.2, 1),
+    transform 175ms cubic-bezier(0.36, 0, 0.2, 1),
+    opacity 135ms ease-out;
+}
+
 .isla-notch-cluster.is-collapsing-stage1 .isla-pill-shape,
 .isla-notch-cluster.is-collapsing-stage1 .isla-pill-content {
   transition:
     width 205ms var(--ease-collapse),
     height 205ms var(--ease-collapse),
     border-radius 195ms var(--ease-collapse);
+}
+
+.isla-notch-cluster.is-collapsing-stage1 .isla-left-bubble-shape,
+.isla-notch-cluster.is-collapsing-stage1 .isla-left-bubble-content,
+.isla-notch-cluster.is-collapsing-stage1 .isla-bubble-shape,
+.isla-notch-cluster.is-collapsing-stage1 .isla-bubble-content {
+  transition:
+    width 190ms var(--ease-collapse),
+    height 190ms var(--ease-collapse),
+    margin-left 190ms var(--ease-collapse),
+    margin-right 190ms var(--ease-collapse),
+    transform 190ms var(--ease-collapse),
+    opacity 145ms ease-out;
 }
 
 .isla-notch-cluster.is-stretching-wings .isla-pill-shape,
@@ -892,7 +933,7 @@
   transform: translateX(-50%);
   width: var(--notch-playdeck-w);
   height: var(--notch-playdeck-h);
-  padding: 18px 22px 15px;
+  padding: 16px 22px 11px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -1018,8 +1059,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 28px;
-  padding-top: 1px;
+  gap: 22px;
+  padding-top: 0px;
 }
 
 .isla-ctrl-btn {
@@ -1030,42 +1071,50 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px;
-  border-radius: 14px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px;
+  border-radius: 999px;
   cursor: pointer;
-  transition: transform 140ms var(--spring-size), opacity 140ms ease, color 140ms ease;
+  transition: transform 140ms var(--spring-size), background 140ms ease, opacity 140ms ease, color 140ms ease;
 }
 
 .isla-ctrl-btn.is-secondary {
-  color: rgba(255, 255, 255, 0.86);
+  color: rgba(255, 255, 255, 0.88);
 }
 
 .isla-ctrl-btn.is-hero {
+  min-width: 48px;
+  min-height: 48px;
   color: #ffffff;
 }
 
 .isla-airplay-btn {
   position: absolute;
   right: 0px;
-  color: rgba(255, 255, 255, 0.68);
+  min-width: 40px;
+  min-height: 40px;
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .isla-airplay-btn.is-bt-active {
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.94);
 }
 
 .isla-ctrl-btn:hover {
   color: #ffffff;
+  background: rgba(255, 255, 255, 0.10);
   transform: scale(1.08);
 }
 
 .isla-ctrl-btn:active {
-  transform: scale(0.9);
+  transform: scale(0.92);
 }
 
 .isla-ctrl-btn:disabled {
   opacity: 0.30;
   cursor: default;
+  background: transparent;
   transform: none;
 }
 
