@@ -826,12 +826,86 @@
   gap: 8px;
 }
 
+.isla-art-flip-stage {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-style: preserve-3d;
+}
+
+.isla-art-flip-stage.is-compact {
+  width: 22px;
+  height: 22px;
+  perspective: 140px;
+}
+
+.isla-art-flip-stage.is-playdeck {
+  width: 52px;
+  height: 52px;
+  perspective: 280px;
+}
+
 .isla-compact-art {
   width: 22px;
   height: 22px;
   border-radius: 6px;
   object-fit: cover;
   flex-shrink: 0;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.isla-compact-art.is-flip-fwd-a,
+.isla-playdeck-art.is-flip-fwd-a {
+  animation: islaArtFlipFwdA 660ms cubic-bezier(0.45, 0.05, 0.25, 1) both;
+}
+
+.isla-compact-art.is-flip-fwd-b,
+.isla-playdeck-art.is-flip-fwd-b {
+  animation: islaArtFlipFwdB 660ms cubic-bezier(0.45, 0.05, 0.25, 1) both;
+}
+
+.isla-compact-art.is-flip-rev-a,
+.isla-playdeck-art.is-flip-rev-a {
+  animation: islaArtFlipRevA 660ms cubic-bezier(0.45, 0.05, 0.25, 1) both;
+}
+
+.isla-compact-art.is-flip-rev-b,
+.isla-playdeck-art.is-flip-rev-b {
+  animation: islaArtFlipRevB 660ms cubic-bezier(0.45, 0.05, 0.25, 1) both;
+}
+
+@keyframes islaArtFlipFwdA {
+  0% { transform: rotateY(0deg) scale(1); filter: brightness(1); }
+  25% { transform: rotateY(90deg) scale(0.88); filter: brightness(1.18); }
+  50% { transform: rotateY(180deg) scale(0.93); filter: brightness(0.92); }
+  75% { transform: rotateY(270deg) scale(0.88); filter: brightness(1.18); }
+  100% { transform: rotateY(360deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes islaArtFlipFwdB {
+  0% { transform: rotateY(0deg) scale(1); filter: brightness(1); }
+  25% { transform: rotateY(90deg) scale(0.88); filter: brightness(1.18); }
+  50% { transform: rotateY(180deg) scale(0.93); filter: brightness(0.92); }
+  75% { transform: rotateY(270deg) scale(0.88); filter: brightness(1.18); }
+  100% { transform: rotateY(360deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes islaArtFlipRevA {
+  0% { transform: rotateY(0deg) scale(1); filter: brightness(1); }
+  25% { transform: rotateY(-90deg) scale(0.88); filter: brightness(1.18); }
+  50% { transform: rotateY(-180deg) scale(0.93); filter: brightness(0.92); }
+  75% { transform: rotateY(-270deg) scale(0.88); filter: brightness(1.18); }
+  100% { transform: rotateY(-360deg) scale(1); filter: brightness(1); }
+}
+
+@keyframes islaArtFlipRevB {
+  0% { transform: rotateY(0deg) scale(1); filter: brightness(1); }
+  25% { transform: rotateY(-90deg) scale(0.88); filter: brightness(1.18); }
+  50% { transform: rotateY(-180deg) scale(0.93); filter: brightness(0.92); }
+  75% { transform: rotateY(-270deg) scale(0.88); filter: brightness(1.18); }
+  100% { transform: rotateY(-360deg) scale(1); filter: brightness(1); }
 }
 
 .isla-privacy-only-row {
@@ -954,6 +1028,8 @@
   object-fit: cover;
   flex-shrink: 0;
   background: #1c1c1e;
+  transform-origin: center center;
+  will-change: transform;
 }
 
 .isla-playdeck-meta {

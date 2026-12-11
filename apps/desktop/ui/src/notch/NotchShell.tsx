@@ -243,6 +243,8 @@ export function NotchShell() {
   const [hovered, setHovered] = createSignal(false);
   const [useGoo, setUseGoo] = createSignal(false);
   const [localPosition, setLocalPosition] = createSignal(0);
+  // 3D 360° Card-Flip animation state when switching music tracks
+  const [artFlipClass, setArtFlipClass] = createSignal("");
 
   let clusterRef: HTMLDivElement | undefined;
   let btToastTimer: number | undefined;
@@ -256,6 +258,10 @@ export function NotchShell() {
   let collapseTimer1: number | undefined;
   let collapseTimer2: number | undefined;
   let gooOffTimer: number | undefined;
+  let artFlipTimer: number | undefined;
+  let artFlipSeq = 0;
+  let lastManualFlipAt = 0;
+  let prevTrackKey = "";
   let boundsRafId = 0;
 
   let dialDragStartX = 0;
@@ -681,11 +687,26 @@ export function NotchShell() {
     syncBoundsForDuration(660);
   });
 
+  function triggerArtFlip(dir: "next" | "prev") {
+    window.clearTimeout(artFlipTimer);
+    artFlipSeq = (artFlipSeq + 1) % 2;
+    const suffix = artFlipSeq === 0 ? "a" : "b";
+    setArtFlipClass(dir === "prev" ? `is-flip-rev-${suffix}` : `is-flip-fwd-${suffix}`);
+    artFlipTimer = window.setTimeout(() => setArtFlipClass(""), 700);
+  }
+
   createEffect(() => {
     const m = media();
     if (!isScrubbing()) {
       setLocalPosition(m ? m.position_secs : 0);
     }
+    const nextKey = m ? `${m.title}::${m.artist}` : "";
+    if (nextKey && prevTrackKey && nextKey !== prevTrackKey) {
+      if (performance.now() - lastManualFlipAt > 750) {
+        triggerArtFlip("next");
+      }
+    }
+    prevTrackKey = nextKey;
   });
 
   onMount(() => {
@@ -930,6 +951,7 @@ export function NotchShell() {
       window.clearTimeout(dialBlurTimer);
       clearMotionTimers();
       window.clearTimeout(gooOffTimer);
+      window.clearTimeout(artFlipTimer);
       window.cancelAnimationFrame(boundsRafId);
       cleanups.forEach((fn) => fn());
     });
@@ -1044,6 +1066,10 @@ export function NotchShell() {
 
   async function sendMedia(cmd: MediaCommandPayload) {
     if (!media()) return;
+    if (cmd.action === "next" || cmd.action === "previous") {
+      lastManualFlipAt = performance.now();
+      triggerArtFlip(cmd.action === "previous" ? "prev" : "next");
+    }
     // Optimistic immediate UI update for zero-latency feel
     setMedia((cur) => {
       if (!cur) return cur;
@@ -1848,11 +1874,13 @@ export function NotchShell() {
             >
               {(m) => (
                 <div class="isla-compact-row">
-                  <img
-                    class="isla-compact-art"
-                    src={m().artwork_data_url || DEFAULT_ARTWORK}
-                    alt=""
-                  />
+                  <div class="isla-art-flip-stage is-compact">
+                    <img
+                      class={`isla-compact-art ${artFlipClass()}`}
+                      src={m().artwork_data_url || DEFAULT_ARTWORK}
+                      alt=""
+                    />
+                  </div>
                   <div class="isla-compact-right">
                     <PrivacyDots privacy={privacy()} />
                     <AudioWaveform playing={m().is_playing} compact />
@@ -1871,11 +1899,13 @@ export function NotchShell() {
             >
               {(m) => (
                 <div class="isla-compact-row">
-                  <img
-                    class="isla-compact-art"
-                    src={m().artwork_data_url || DEFAULT_ARTWORK}
-                    alt=""
-                  />
+                  <div class="isla-art-flip-stage is-compact">
+                    <img
+                      class={`isla-compact-art ${artFlipClass()}`}
+                      src={m().artwork_data_url || DEFAULT_ARTWORK}
+                      alt=""
+                    />
+                  </div>
                   <div class="isla-compact-right">
                     <PrivacyDots privacy={privacy()} />
                   </div>
@@ -1900,11 +1930,13 @@ export function NotchShell() {
             <Show when={visualState() === "playdeck"}>
               <div class="isla-playdeck" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-playdeck-top">
-                  <img
-                    class="isla-playdeck-art"
-                    src={activeDeckMedia().artwork_data_url || DEFAULT_ARTWORK}
-                    alt={activeDeckMedia().title}
-                  />
+                  <div class="isla-art-flip-stage is-playdeck">
+                    <img
+                      class={`isla-playdeck-art ${artFlipClass()}`}
+                      src={activeDeckMedia().artwork_data_url || DEFAULT_ARTWORK}
+                      alt={activeDeckMedia().title}
+                    />
+                  </div>
                   <div class="isla-playdeck-meta">
                     <div class="isla-playdeck-title">{activeDeckMedia().title}</div>
                     <div class="isla-playdeck-artist">
