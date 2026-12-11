@@ -737,7 +737,15 @@ export function NotchShell() {
 
     if (!IS_TAURI) return;
 
+    // Suppress transient OS status popups (Wi-Fi, Airplane, Battery, already-connected BT/Privacy)
+    // while initial OS state settles right after app launch so the Welcome calligraphy plays cleanly.
+    const startupGraceUntil = performance.now() + 2600;
+    let hasHydratedOsSnapshot = false;
+
     const applySnapshot = (snap: LiveOsSnapshot) => {
+      const inStartupWarmup = !hasHydratedOsSnapshot || performance.now() < startupGraceUntil;
+      hasHydratedOsSnapshot = true;
+
       setMedia(snap.media);
 
       const mt = snap.meeting ?? null;
@@ -749,7 +757,7 @@ export function NotchShell() {
         setCallElapsedSecs(0);
       }
 
-      if (nowMeetingKey && nowMeetingKey !== lastMeetingKey) {
+      if (!inStartupWarmup && nowMeetingKey && nowMeetingKey !== lastMeetingKey) {
         const mode: ExpandedOverlay = snap.media ? "call_left" : "call_card";
         openExpanded(mode);
         window.clearTimeout(callToastTimer);
@@ -776,6 +784,7 @@ export function NotchShell() {
       setPrivacy(nextPriv);
 
       if (
+        !inStartupWarmup &&
         newlyActivatedSensor &&
         !mt &&
         expandedTarget() !== "playdeck" &&
@@ -797,7 +806,7 @@ export function NotchShell() {
       const nowKey = bt?.connected ? bt.device_name : "";
       setBluetooth(bt);
 
-      if (nowKey && nowKey !== lastBtDeviceKey) {
+      if (!inStartupWarmup && nowKey && nowKey !== lastBtDeviceKey) {
         const mode: ExpandedOverlay = snap.media || mt ? "connected_right" : "connected";
         openExpanded(mode);
         window.clearTimeout(btToastTimer);
@@ -816,19 +825,18 @@ export function NotchShell() {
       lastBtDeviceKey = nowKey;
 
       // Live Windows Airplane Mode & Wi-Fi / Network Status transitions
+      // ONLY trigger HUD popups on genuine ON/OFF toggle transitions after startup has settled!
       if (snap.network) {
         const nextNet = snap.network;
         setNetwork(nextNet);
-        if (prevNetwork) {
-          if (nextNet.airplane_mode && !prevNetwork.airplane_mode) {
-            triggerSquishBloom("hud_airplane", 6500);
-          } else if (!nextNet.airplane_mode && prevNetwork.airplane_mode) {
-            if (expandedTarget() === "hud_airplane") collapseExpanded();
+        if (!inStartupWarmup && prevNetwork) {
+          if (nextNet.airplane_mode !== prevNetwork.airplane_mode) {
+            triggerSquishBloom("hud_airplane", nextNet.airplane_mode ? 5500 : 3200);
           } else if (!nextNet.airplane_mode) {
             if (!nextNet.connected && prevNetwork.connected) {
-              triggerSquishBloom("hud_wifi", 6500);
+              triggerSquishBloom("hud_wifi", 5500);
             } else if (nextNet.connected && !prevNetwork.connected) {
-              triggerSquishBloom("hud_wifi", 3800);
+              triggerSquishBloom("hud_wifi", 3600);
             }
           }
         }
@@ -839,7 +847,7 @@ export function NotchShell() {
       if (snap.battery && snap.battery.has_battery) {
         const nextBat = snap.battery;
         setBattery(nextBat);
-        if (prevBattery) {
+        if (!inStartupWarmup && prevBattery) {
           if (nextBat.is_charging && !prevBattery.is_charging) {
             lowBatteryAlertThreshold = 100;
             triggerSquishBloom("hud_charging", 3600);
@@ -913,7 +921,11 @@ export function NotchShell() {
       triggerSquishBloom("hud_welcome", 5650);
     }, 550);
 
-    invoke<LiveOsSnapshot>("get_live_state").then(applySnapshot).catch(() => {});
+    invoke<LiveOsSnapshot | null>("get_live_state")
+      .then((snap) => {
+        if (snap) applySnapshot(snap);
+      })
+      .catch(() => {});
 
     // Restore persisted "Hide in Fullscreen Video / Presentations" preference (default: true)
     try {
@@ -1669,14 +1681,19 @@ export function NotchShell() {
               </div>
             </Show>
 
-            {/* 1:1 Airplane Mode Card (Windows Airplane Mode ON) */}
+            {/* 1:1 Airplane Mode Card (Windows Airplane Mode ON/OFF) */}
             <Show when={visualState() === "hud_airplane"}>
               <div class="isla-net-card" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-net-top">
                   <AirplaneIcon />
                   <div class="isla-net-meta">
                     <span class="isla-net-title">
-                      Turn Off Airplane Mode or Use Wi-Fi to Access Data
+                      {network().airplane_mode
+                        ? tr(
+                            "Chế độ máy bay đang bật · Tắt để dùng mạng",
+                            "Turn Off Airplane Mode or Use Wi-Fi to Access Data"
+                          )
+                        : tr("Đã tắt Chế độ máy bay", "Airplane Mode Turned Off")}
                     </span>
                   </div>
                 </div>
@@ -1685,7 +1702,7 @@ export function NotchShell() {
                     class="isla-net-btn"
                     onClick={(e) => openSystemSettings("airplane", e)}
                   >
-                    Open Settings
+                    {tr("Mở Cài đặt", "Open Settings")}
                   </button>
                 </div>
               </div>

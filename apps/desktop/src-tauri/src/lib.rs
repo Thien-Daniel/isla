@@ -88,7 +88,7 @@ impl MiniAppId {
 
 pub struct IslaAppState {
     pub engine: Mutex<NotchEngine>,
-    pub live_os: Mutex<LiveOsSnapshot>,
+    pub live_os: Mutex<Option<LiveOsSnapshot>>,
     pub hit_bounds: Arc<Mutex<NotchHitBounds>>,
     pub hide_on_fullscreen: Arc<AtomicBool>,
     pub running: Arc<AtomicBool>,
@@ -111,7 +111,7 @@ fn set_notch_expanded(
 }
 
 #[tauri::command]
-fn get_live_state(state: State<'_, IslaAppState>) -> Result<LiveOsSnapshot, String> {
+fn get_live_state(state: State<'_, IslaAppState>) -> Result<Option<LiveOsSnapshot>, String> {
     let live = state.live_os.lock().map_err(|_| "live state lock poisoned")?;
     Ok(live.clone())
 }
@@ -125,7 +125,7 @@ async fn media_command(app: AppHandle, cmd: MediaControlCommand) -> Result<(), S
         std::thread::sleep(Duration::from_millis(120));
         let updated = poll_live_os_state();
         if let Ok(mut guard) = app.state::<IslaAppState>().live_os.lock() {
-            *guard = updated.clone();
+            *guard = Some(updated.clone());
         }
         let _ = app.emit("isla://live-state", &updated);
         res
@@ -141,7 +141,7 @@ async fn meeting_action(app: AppHandle, action: MeetingAction) -> Result<(), Str
         std::thread::sleep(Duration::from_millis(120));
         let updated = poll_live_os_state();
         if let Ok(mut guard) = app.state::<IslaAppState>().live_os.lock() {
-            *guard = updated.clone();
+            *guard = Some(updated.clone());
         }
         let _ = app.emit("isla://live-state", &updated);
         res
@@ -748,7 +748,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(IslaAppState {
             engine: Mutex::new(NotchEngine::new(SpringPhysics::default())),
-            live_os: Mutex::new(LiveOsSnapshot::default()),
+            live_os: Mutex::new(None),
             hit_bounds,
             hide_on_fullscreen,
             running,
@@ -895,7 +895,7 @@ pub fn run() {
                         let current = poll_live_os_state();
                         if last_snapshot.as_ref() != Some(&current) {
                             if let Ok(mut guard) = os_handle.state::<IslaAppState>().live_os.lock() {
-                                *guard = current.clone();
+                                *guard = Some(current.clone());
                             }
                             let _ = os_handle.emit("isla://live-state", &current);
                             last_snapshot = Some(current);
