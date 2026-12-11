@@ -337,7 +337,7 @@ export function BatteryRing(props: { percent: number; size: "mini" | "large" }) 
 
 export function PrevIcon() {
   return (
-    <svg width="22" height="16" viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
+    <svg width="28" height="20" viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
       <path d="M10.4 8.75L18.9 14.1C19.65 14.58 20.6 14.04 20.6 13.15V2.85C20.6 1.96 19.65 1.42 18.9 1.9L10.4 7.25C9.75 7.66 9.75 8.34 10.4 8.75Z" />
       <path d="M1.4 8.75L9.9 14.1C10.65 14.58 11.6 14.04 11.6 13.15V2.85C11.6 1.96 10.65 1.42 9.9 1.9L1.4 7.25C0.75 7.66 0.75 8.34 1.4 8.75Z" />
     </svg>
@@ -346,7 +346,7 @@ export function PrevIcon() {
 
 export function NextIcon() {
   return (
-    <svg width="22" height="16" viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
+    <svg width="28" height="20" viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
       <path d="M11.6 7.25L3.1 1.9C2.35 1.42 1.4 1.96 1.4 2.85V13.15C1.4 14.04 2.35 14.58 3.1 14.1L11.6 8.75C12.25 8.34 12.25 7.66 11.6 7.25Z" />
       <path d="M20.6 7.25L12.1 1.9C11.35 1.42 10.4 1.96 10.4 2.85V13.15C10.4 14.04 11.35 14.58 12.1 14.1L20.6 8.75C21.25 8.34 21.25 7.66 20.6 8.75Z" />
     </svg>
@@ -355,7 +355,7 @@ export function NextIcon() {
 
 export function PlayIcon() {
   return (
-    <svg width="22" height="24" viewBox="0 0 22 24" fill="currentColor" aria-hidden="true">
+    <svg width="28" height="30" viewBox="0 0 22 24" fill="currentColor" aria-hidden="true">
       <path d="M4.2 2.2C3.0 1.5 1.5 2.36 1.5 3.76V20.24C1.5 21.64 3.0 22.5 4.2 21.8L18.8 13.56C20.0 12.88 20.0 11.12 18.8 10.44L4.2 2.2Z" />
     </svg>
   );
@@ -363,7 +363,7 @@ export function PlayIcon() {
 
 export function PauseIcon() {
   return (
-    <svg width="20" height="22" viewBox="0 0 20 22" fill="currentColor" aria-hidden="true">
+    <svg width="26" height="28" viewBox="0 0 20 22" fill="currentColor" aria-hidden="true">
       <rect x="2.6" y="2" width="5.2" height="18" rx="2.2" />
       <rect x="12.2" y="2" width="5.2" height="18" rx="2.2" />
     </svg>
@@ -373,8 +373,8 @@ export function PauseIcon() {
 export function AirPlayIcon() {
   return (
     <svg
-      width="19"
-      height="19"
+      width="23"
+      height="23"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
