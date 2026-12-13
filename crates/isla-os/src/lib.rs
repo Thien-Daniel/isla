@@ -107,12 +107,13 @@ pub struct PrivacyDotsSnapshot {
     pub location: bool,
 }
 
-/// Live snapshot of Windows Master Volume, Mute, and Display Brightness.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Live snapshot of Windows Master Volume, Mute, Default Audio Endpoint ID, and Display Brightness.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemAudioBrightnessSnapshot {
     pub volume_percent: u8,
     pub muted: bool,
     pub brightness_percent: Option<u8>,
+    pub endpoint_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,8 +190,16 @@ pub struct ClipboardPreview {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SystemHudEvent {
-    Volume { level: u8, muted: bool },
-    Mute { muted: bool, level: u8 },
+    Volume {
+        level: u8,
+        muted: bool,
+        user_triggered: bool,
+    },
+    Mute {
+        muted: bool,
+        level: u8,
+        user_triggered: bool,
+    },
     Brightness { level: u8 },
     ClipboardCopied {
         preview: String,
@@ -368,6 +377,17 @@ pub fn poll_audio_and_brightness() -> SystemAudioBrightnessSnapshot {
     #[cfg(not(windows))]
     {
         SystemAudioBrightnessSnapshot::default()
+    }
+}
+
+pub fn is_volume_key_pressed() -> bool {
+    #[cfg(windows)]
+    {
+        windows_hud::is_volume_key_pressed()
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 

@@ -76,8 +76,8 @@ export type WindowSnapZone =
   | "minimized";
 
 export type SystemHudEventPayload =
-  | { kind: "volume"; level: number; muted: boolean }
-  | { kind: "mute"; muted: boolean; level: number }
+  | { kind: "volume"; level: number; muted: boolean; user_triggered?: boolean }
+  | { kind: "mute"; muted: boolean; level: number; user_triggered?: boolean }
   | { kind: "brightness"; level: number }
   | { kind: "clipboard_copied"; preview: string; is_italic_kind: boolean }
   | { kind: "caps_lock"; on: boolean }

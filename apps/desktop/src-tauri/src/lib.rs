@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use isla_auth::{
     get_google_auth_status, load_weather_api_keys, run_google_pkce_sign_in,
@@ -15,12 +15,12 @@ use isla_auth::{
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
     apply_mini_app_icon_hwnd, bring_mini_app_to_front, configure_mini_app_hwnd,
-    configure_notch_overlay_hwnd, inspect_clipboard_preview, open_https_url, open_windows_settings,
-    perform_meeting_action, poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence,
-    send_media_command, set_lcd_brightness, set_master_mute, set_master_volume,
-    set_window_bounds_atomic, switch_input_language, tick_overlay_cursor, toggle_capslock,
-    KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand, MeetingAction, NotchHitBounds,
-    SessionHudPoller, SystemHudEvent,
+    configure_notch_overlay_hwnd, inspect_clipboard_preview, is_volume_key_pressed,
+    open_https_url, open_windows_settings, perform_meeting_action, poll_audio_and_brightness,
+    poll_live_os_state, read_clipboard_sequence, send_media_command, set_lcd_brightness,
+    set_master_mute, set_master_volume, set_window_bounds_atomic, switch_input_language,
+    tick_overlay_cursor, toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand,
+    MeetingAction, NotchHitBounds, SessionHudPoller, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -819,11 +819,19 @@ pub fn run() {
                     let mut prev_clip = read_clipboard_sequence();
                     let mut kb_poller = KeyboardHudPoller::default();
                     let mut session_poller = SessionHudPoller::default();
+                    let _ = is_volume_key_pressed();
+                    let mut endpoint_switch_suppress_until: Option<Instant> = None;
+                    let mut recent_vol_key_until: Option<Instant> = None;
                     let mut tick = 0u32;
 
                     while running_for_hud.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(35));
                         tick = tick.wrapping_add(1);
+
+                        if is_volume_key_pressed() {
+                            recent_vol_key_until =
+                                Some(Instant::now() + Duration::from_millis(650));
+                        }
 
                         // Fast 28Hz Keyboard HUD polling (CapsLock, Input Language, Arrow Keys)
                         for kb_ev in kb_poller.poll() {
@@ -843,22 +851,36 @@ pub fn run() {
                         }
 
                         let ab = poll_audio_and_brightness();
-                        if ab.muted != prev_ab.muted {
-                            let _ = hud_handle.emit(
-                                "isla://hud-event",
-                                SystemHudEvent::Mute {
-                                    muted: ab.muted,
-                                    level: ab.volume_percent,
-                                },
-                            );
-                        } else if ab.volume_percent != prev_ab.volume_percent {
-                            let _ = hud_handle.emit(
-                                "isla://hud-event",
-                                SystemHudEvent::Volume {
-                                    level: ab.volume_percent,
-                                    muted: ab.muted,
-                                },
-                            );
+                        if ab.endpoint_id != prev_ab.endpoint_id {
+                            // Suppress automatic Windows volume/mute jump during audio endpoint switches (e.g. Bluetooth connect)
+                            endpoint_switch_suppress_until =
+                                Some(Instant::now() + Duration::from_secs(5));
+                        } else if ab.muted != prev_ab.muted || ab.volume_percent != prev_ab.volume_percent {
+                            let now = Instant::now();
+                            let user_key = recent_vol_key_until.is_some_and(|t| now < t);
+                            let suppressed =
+                                endpoint_switch_suppress_until.is_some_and(|t| now < t);
+                            if !suppressed || user_key {
+                                if ab.muted != prev_ab.muted {
+                                    let _ = hud_handle.emit(
+                                        "isla://hud-event",
+                                        SystemHudEvent::Mute {
+                                            muted: ab.muted,
+                                            level: ab.volume_percent,
+                                            user_triggered: user_key,
+                                        },
+                                    );
+                                } else {
+                                    let _ = hud_handle.emit(
+                                        "isla://hud-event",
+                                        SystemHudEvent::Volume {
+                                            level: ab.volume_percent,
+                                            muted: ab.muted,
+                                            user_triggered: user_key,
+                                        },
+                                    );
+                                }
+                            }
                         }
 
                         if ab.brightness_percent != prev_ab.brightness_percent {

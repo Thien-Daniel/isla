@@ -14,7 +14,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
@@ -22,6 +22,9 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+};
 
 use crate::{ClipboardPreview, OsBridgeError, SystemAudioBrightnessSnapshot};
 
@@ -45,13 +48,26 @@ struct DisplayBrightness {
 }
 
 pub fn poll_audio_and_brightness() -> SystemAudioBrightnessSnapshot {
-    let (volume_percent, muted) = read_master_volume_and_mute().unwrap_or((0, false));
+    let (volume_percent, muted, endpoint_id) =
+        read_master_volume_and_mute().unwrap_or((0, false, None));
     let brightness_percent = read_lcd_brightness();
 
     SystemAudioBrightnessSnapshot {
         volume_percent,
         muted,
         brightness_percent,
+        endpoint_id,
+    }
+}
+
+/// Returns true if the user pressed or is holding a hardware/keyboard Volume Up, Volume Down,
+/// or Mute key (`VK_VOLUME_UP`, `VK_VOLUME_DOWN`, `VK_VOLUME_MUTE`).
+pub fn is_volume_key_pressed() -> bool {
+    unsafe {
+        let up = (GetAsyncKeyState(VK_VOLUME_UP.0 as i32) as u16 & 0x8001) != 0;
+        let down = (GetAsyncKeyState(VK_VOLUME_DOWN.0 as i32) as u16 & 0x8001) != 0;
+        let mute = (GetAsyncKeyState(VK_VOLUME_MUTE.0 as i32) as u16 & 0x8001) != 0;
+        up || down || mute
     }
 }
 
@@ -165,7 +181,7 @@ unsafe fn read_unicode_clipboard_snippet(max_chars: usize) -> Option<String> {
 pub fn set_master_volume(percent: u8) -> Result<(), OsBridgeError> {
     let clamped = (percent.min(100) as f32) / 100.0;
     unsafe {
-        let ep = open_endpoint_volume()
+        let (ep, _) = open_endpoint_volume()
             .ok_or_else(|| OsBridgeError::MediaCommandFailed("audio endpoint unavailable".into()))?;
         ep.SetMasterVolumeLevelScalar(clamped, std::ptr::null())
             .map_err(|e| OsBridgeError::MediaCommandFailed(e.to_string()))
@@ -174,7 +190,7 @@ pub fn set_master_volume(percent: u8) -> Result<(), OsBridgeError> {
 
 pub fn set_master_mute(muted: bool) -> Result<(), OsBridgeError> {
     unsafe {
-        let ep = open_endpoint_volume()
+        let (ep, _) = open_endpoint_volume()
             .ok_or_else(|| OsBridgeError::MediaCommandFailed("audio endpoint unavailable".into()))?;
         ep.SetMute(BOOL::from(muted), std::ptr::null())
             .map_err(|e| OsBridgeError::MediaCommandFailed(e.to_string()))
@@ -216,21 +232,27 @@ pub fn set_lcd_brightness(percent: u8) -> Result<(), OsBridgeError> {
     }
 }
 
-unsafe fn open_endpoint_volume() -> Option<IAudioEndpointVolume> {
+unsafe fn open_endpoint_volume() -> Option<(IAudioEndpointVolume, Option<String>)> {
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     let enumerator =
         CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
     let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-    device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
+    let endpoint_id = device.GetId().ok().and_then(|pwstr| {
+        let s = pwstr.to_string().ok();
+        CoTaskMemFree(Some(pwstr.0 as *const c_void));
+        s
+    });
+    let ep = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()?;
+    Some((ep, endpoint_id))
 }
 
-fn read_master_volume_and_mute() -> Option<(u8, bool)> {
+fn read_master_volume_and_mute() -> Option<(u8, bool, Option<String>)> {
     unsafe {
-        let ep = open_endpoint_volume()?;
+        let (ep, endpoint_id) = open_endpoint_volume()?;
         let scalar = ep.GetMasterVolumeLevelScalar().ok()?;
         let muted = ep.GetMute().ok()?.as_bool();
         let pct = (scalar.clamp(0.0, 1.0) * 100.0).round() as u8;
-        Some((pct, muted))
+        Some((pct, muted, endpoint_id))
     }
 }
 

@@ -749,10 +749,12 @@ export function NotchShell() {
     // animation plays (~5.6s) so nothing (mic dot, Wi-Fi, Airplane, BT, etc.) cuts it off.
     const startupGraceUntil = performance.now() + 6200;
     let hasHydratedOsSnapshot = false;
+    let btConnectShieldUntil = 0;
 
     const applySnapshot = (snap: LiveOsSnapshot) => {
       const inStartupWarmup =
         welcomeBootLocked() || !hasHydratedOsSnapshot || performance.now() < startupGraceUntil;
+      const inBtShield = performance.now() < btConnectShieldUntil;
       hasHydratedOsSnapshot = true;
 
       setMedia(snap.media);
@@ -794,6 +796,7 @@ export function NotchShell() {
 
       if (
         !inStartupWarmup &&
+        !inBtShield &&
         newlyActivatedSensor &&
         !mt &&
         expandedTarget() !== "playdeck" &&
@@ -816,6 +819,7 @@ export function NotchShell() {
       setBluetooth(bt);
 
       if (!inStartupWarmup && nowKey && nowKey !== lastBtDeviceKey) {
+        btConnectShieldUntil = performance.now() + 5000;
         const mode: ExpandedOverlay = snap.media || mt ? "connected_right" : "connected";
         openExpanded(mode);
         window.clearTimeout(btToastTimer);
@@ -838,7 +842,7 @@ export function NotchShell() {
       if (snap.network) {
         const nextNet = snap.network;
         setNetwork(nextNet);
-        if (!inStartupWarmup && prevNetwork) {
+        if (!inStartupWarmup && !inBtShield && prevNetwork) {
           if (nextNet.airplane_mode !== prevNetwork.airplane_mode) {
             triggerSquishBloom("hud_airplane", nextNet.airplane_mode ? 5500 : 3200);
           } else if (!nextNet.airplane_mode) {
@@ -856,7 +860,7 @@ export function NotchShell() {
       if (snap.battery && snap.battery.has_battery) {
         const nextBat = snap.battery;
         setBattery(nextBat);
-        if (!inStartupWarmup && prevBattery) {
+        if (!inStartupWarmup && !inBtShield && prevBattery) {
           if (nextBat.is_charging && !prevBattery.is_charging) {
             lowBatteryAlertThreshold = 100;
             triggerSquishBloom("hud_charging", 3600);
@@ -887,6 +891,31 @@ export function NotchShell() {
       ) {
         return;
       }
+
+      const inBtShield = performance.now() < btConnectShieldUntil;
+      if (inBtShield) {
+        const isUserVolKey =
+          (ev.kind === "volume" || ev.kind === "mute") && Boolean(ev.user_triggered);
+        if (ev.kind !== "session_welcome" && !isUserVolKey) {
+          if (ev.kind === "volume" || ev.kind === "mute") {
+            setIsMuted(ev.muted);
+            setVolumePct(ev.level);
+          }
+          return;
+        }
+      }
+
+      const curExpanded = expandedTarget();
+      if (
+        (curExpanded === "connected" || curExpanded === "connected_right") &&
+        (ev.kind === "volume" || ev.kind === "mute") &&
+        !ev.user_triggered
+      ) {
+        setIsMuted(ev.muted);
+        setVolumePct(ev.level);
+        return;
+      }
+
       if (ev.kind === "mute") {
         setIsMuted(ev.muted);
         setVolumePct(ev.level);
