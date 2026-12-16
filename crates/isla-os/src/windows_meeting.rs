@@ -19,7 +19,7 @@ use core::ffi::c_void;
 use std::collections::HashSet;
 use std::mem::size_of;
 use std::sync::Mutex;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::core::{Interface, PWSTR, VARIANT};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
@@ -66,6 +66,55 @@ struct RememberedMeeting {
 
 static LAST_MEETING: Mutex<Option<RememberedMeeting>> = Mutex::new(None);
 
+const DISCORD_CONFIRM_DURATION: Duration = Duration::from_millis(3500);
+
+#[derive(Debug, Default)]
+struct DiscordConfirmGate {
+    pending: Option<(String, Instant)>,
+}
+
+impl DiscordConfirmGate {
+    fn clear(&mut self) {
+        self.pending = None;
+    }
+
+    fn observe(&mut self, exe_name: &str, now: Instant) -> Option<Duration> {
+        match &self.pending {
+            Some((prev_exe, since)) if prev_exe == exe_name => {
+                let elapsed = now.saturating_duration_since(*since);
+                if elapsed >= DISCORD_CONFIRM_DURATION {
+                    self.pending = None;
+                    Some(elapsed)
+                } else {
+                    None
+                }
+            }
+            _ => {
+                self.pending = Some((exe_name.to_string(), now));
+                None
+            }
+        }
+    }
+}
+
+static PENDING_DISCORD: Mutex<DiscordConfirmGate> = Mutex::new(DiscordConfirmGate { pending: None });
+
+fn is_discord_startup_title(raw: &str) -> bool {
+    let lower = raw.trim().to_lowercase();
+    lower.is_empty() || lower == "discord" || lower.contains("discord updater")
+}
+
+fn is_remembered_meeting(exe_name: &str, platform_id: &str) -> bool {
+    LAST_MEETING
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref()
+                .map(|m| m.exe_name == exe_name && m.platform_id == platform_id)
+        })
+        .unwrap_or(false)
+}
+
 #[derive(Debug, Clone)]
 struct WindowCandidate {
     hwnd: isize,
@@ -80,6 +129,7 @@ struct MatchedMeeting {
     exe_name: String,
     hwnd: isize,
     tab_name: Option<String>,
+    backdate_secs: u64,
 }
 
 const BROWSER_EXES: &[&str] = &[
@@ -105,6 +155,18 @@ fn now_unix_secs() -> u64 {
 /// Polls active meetings across both desktop apps and web browsers (including background tabs!).
 pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapshot> {
     let capture_exes = collect_active_capture_exes();
+    let has_discord_capture = capture_exes.iter().any(|exe| {
+        matches!(
+            exe.as_str(),
+            "discord.exe" | "discordptb.exe" | "discordcanary.exe"
+        )
+    });
+    if !has_discord_capture {
+        if let Ok(mut gate) = PENDING_DISCORD.lock() {
+            gate.clear();
+        }
+    }
+
     let mic_muted = read_capture_mic_muted();
     let camera_active = privacy.camera;
     let windows = enumerate_visible_windows();
@@ -118,6 +180,7 @@ pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapsh
             &m.platform_label,
             m.hwnd,
             m.tab_name.clone(),
+            m.backdate_secs,
         );
         return Some(MeetingSnapshot {
             title: m.title,
@@ -162,7 +225,7 @@ pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapsh
             let title = "Cuộc họp đang diễn ra".to_string();
             let platform_label = format!("{} meeting", friendly);
             let started_at_unix =
-                update_remembered_meeting(exe, &title, "browser", &platform_label, hwnd, None);
+                update_remembered_meeting(exe, &title, "browser", &platform_label, hwnd, None, 0);
             return Some(MeetingSnapshot {
                 title,
                 platform_id: "browser".to_string(),
@@ -186,6 +249,7 @@ fn update_remembered_meeting(
     platform_label: &str,
     hwnd: isize,
     tab_name: Option<String>,
+    backdate_secs: u64,
 ) -> u64 {
     let mut guard = match LAST_MEETING.lock() {
         Ok(g) => g,
@@ -195,7 +259,7 @@ fn update_remembered_meeting(
         Some(prev) if prev.exe_name == exe_name && prev.platform_id == platform_id => {
             prev.started_at_unix
         }
-        _ => now_unix_secs(),
+        _ => now_unix_secs().saturating_sub(backdate_secs),
     };
     *guard = Some(RememberedMeeting {
         exe_name: exe_name.to_string(),
@@ -233,12 +297,29 @@ fn find_matching_meeting_window(
                     exe_name: w.exe_name.clone(),
                     hwnd: w.hwnd,
                     tab_name: None,
+                    backdate_secs: 0,
                 });
             }
         }
 
         if exe == "discord.exe" || exe == "discordptb.exe" || exe == "discordcanary.exe" {
-            if is_capturing || (camera_active && capture_exes.is_empty()) {
+            // Require sustained audio capture & a non-splash window so Discord's startup device probe never pops a false call.
+            if is_capturing && !is_discord_startup_title(&w.title) {
+                let backdate_secs = if is_remembered_meeting(exe, "discord") {
+                    if let Ok(mut gate) = PENDING_DISCORD.lock() {
+                        gate.clear();
+                    }
+                    0
+                } else {
+                    let confirmed = PENDING_DISCORD
+                        .lock()
+                        .ok()
+                        .and_then(|mut gate| gate.observe(exe, Instant::now()));
+                    let Some(elapsed) = confirmed else {
+                        continue;
+                    };
+                    elapsed.as_secs()
+                };
                 return Some(MatchedMeeting {
                     title: clean_discord_title(&w.title),
                     platform_id: "discord".to_string(),
@@ -246,6 +327,7 @@ fn find_matching_meeting_window(
                     exe_name: w.exe_name.clone(),
                     hwnd: w.hwnd,
                     tab_name: None,
+                    backdate_secs,
                 });
             }
         }
@@ -259,6 +341,7 @@ fn find_matching_meeting_window(
                     exe_name: w.exe_name.clone(),
                     hwnd: w.hwnd,
                     tab_name: None,
+                    backdate_secs: 0,
                 });
             }
         }
@@ -272,6 +355,7 @@ fn find_matching_meeting_window(
                     exe_name: w.exe_name.clone(),
                     hwnd: w.hwnd,
                     tab_name: None,
+                    backdate_secs: 0,
                 });
             }
         }
@@ -285,6 +369,7 @@ fn find_matching_meeting_window(
                     exe_name: w.exe_name.clone(),
                     hwnd: w.hwnd,
                     tab_name: None,
+                    backdate_secs: 0,
                 });
             }
         }
@@ -297,6 +382,7 @@ fn find_matching_meeting_window(
                 exe_name: w.exe_name.clone(),
                 hwnd: w.hwnd,
                 tab_name: None,
+                backdate_secs: 0,
             });
         }
     }
@@ -327,6 +413,7 @@ fn find_matching_meeting_window(
                     exe_name: w.exe_name.clone(),
                     hwnd: w.hwnd,
                     tab_name: None,
+                    backdate_secs: 0,
                 });
             }
         }
@@ -360,6 +447,7 @@ fn find_matching_meeting_window(
                             exe_name: w.exe_name.clone(),
                             hwnd: w.hwnd,
                             tab_name: Some(raw_tab),
+                            backdate_secs: 0,
                         });
                     }
                 } else if has_recording_badge && !clean_tab.is_empty() {
@@ -374,6 +462,7 @@ fn find_matching_meeting_window(
                             exe_name: w.exe_name.clone(),
                             hwnd: w.hwnd,
                             tab_name: Some(raw_tab),
+                            backdate_secs: 0,
                         });
                     }
                 }
@@ -1009,5 +1098,51 @@ fn process_exe_basename(pid: u32) -> Option<String> {
         let full = String::from_utf16_lossy(&buf[..size as usize]);
         let base = full.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
         Some(base)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discord_gate_rejects_transient_probe_and_confirms_sustained() {
+        let mut gate = DiscordConfirmGate::default();
+        let t0 = Instant::now();
+        assert_eq!(gate.observe("discord.exe", t0), None);
+        assert_eq!(
+            gate.observe("discord.exe", t0 + Duration::from_millis(1200)),
+            None
+        );
+        gate.clear();
+        assert_eq!(
+            gate.observe("discord.exe", t0 + Duration::from_millis(5000)),
+            None
+        );
+        assert!(gate
+            .observe("discord.exe", t0 + Duration::from_millis(8600))
+            .is_some());
+    }
+
+    #[test]
+    fn discord_gate_resets_when_exe_changes() {
+        let mut gate = DiscordConfirmGate::default();
+        let t0 = Instant::now();
+        assert_eq!(gate.observe("discord.exe", t0), None);
+        assert_eq!(
+            gate.observe("discordptb.exe", t0 + Duration::from_millis(4000)),
+            None
+        );
+        assert!(gate
+            .observe("discordptb.exe", t0 + Duration::from_millis(7600))
+            .is_some());
+    }
+
+    #[test]
+    fn discord_startup_title_detection() {
+        assert!(is_discord_startup_title(""));
+        assert!(is_discord_startup_title("Discord"));
+        assert!(is_discord_startup_title("Discord Updater"));
+        assert!(!is_discord_startup_title("General - Discord"));
     }
 }

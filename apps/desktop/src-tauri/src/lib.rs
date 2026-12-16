@@ -20,7 +20,7 @@ use isla_os::{
     poll_live_os_state, read_clipboard_sequence, send_media_command, set_lcd_brightness,
     set_master_mute, set_master_volume, set_window_bounds_atomic, switch_input_language,
     tick_overlay_cursor, toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand,
-    MeetingAction, NotchHitBounds, SessionHudPoller, SystemHudEvent,
+    MeetingAction, NotchHitBounds, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -818,7 +818,6 @@ pub fn run() {
                     let mut prev_ab = poll_audio_and_brightness();
                     let mut prev_clip = read_clipboard_sequence();
                     let mut kb_poller = KeyboardHudPoller::default();
-                    let mut session_poller = SessionHudPoller::default();
                     let _ = is_volume_key_pressed();
                     let mut endpoint_switch_suppress_until: Option<Instant> = None;
                     let mut recent_vol_key_until: Option<Instant> = None;
@@ -836,13 +835,6 @@ pub fn run() {
                         // Fast 28Hz Keyboard HUD polling (CapsLock, Input Language, Arrow Keys)
                         for kb_ev in kb_poller.poll() {
                             let _ = hud_handle.emit("isla://hud-event", &kb_ev);
-                        }
-
-                        // ~2Hz Windows Lock / Unlock / Wake-from-Sleep "Welcome to iSla" watcher
-                        if tick % 14 == 0 {
-                            if let Some(session_ev) = session_poller.poll() {
-                                let _ = hud_handle.emit("isla://hud-event", &session_ev);
-                            }
                         }
 
                         // ~14Hz Volume, Mute, Brightness & Clipboard polling

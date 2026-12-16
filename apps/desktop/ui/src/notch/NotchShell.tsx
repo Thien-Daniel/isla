@@ -283,7 +283,6 @@ export function NotchShell() {
     const hasPrimary = Boolean(media() || meeting());
     if (!hasPrimary) return null;
     if (timerActive()) return "timer";
-    if (bluetooth()?.connected) return "bluetooth";
     return null;
   });
 
@@ -305,7 +304,6 @@ export function NotchShell() {
     if (welcomeBootLocked()) return "normal";
     const m = media();
     const mt = meeting();
-    const bt = bluetooth();
     const hasRight = Boolean(rightBubbleKind());
     if (m && mt && hasRight) return "during_playback_with_call";
     if (m && mt) return "playing_with_call";
@@ -314,7 +312,6 @@ export function NotchShell() {
     if (mt && hasRight) return "call_with_bt";
     if (mt) return "call";
     if (timerActive()) return "timer_compact";
-    if (bt?.connected) return "connect";
     if (hasAnyPrivacy()) return "privacy";
     return "normal";
   });
@@ -605,7 +602,7 @@ export function NotchShell() {
   }
 
   function openBluetoothBanner() {
-    openExpanded(media() || meeting() ? "connected_right" : "connected");
+    openExpanded("connected");
   }
 
   function openCallBanner() {
@@ -820,8 +817,7 @@ export function NotchShell() {
 
       if (!inStartupWarmup && nowKey && nowKey !== lastBtDeviceKey) {
         btConnectShieldUntil = performance.now() + 5000;
-        const mode: ExpandedOverlay = snap.media || mt ? "connected_right" : "connected";
-        openExpanded(mode);
+        openExpanded("connected");
         window.clearTimeout(btToastTimer);
         btToastTimer = window.setTimeout(() => {
           const cur = expandedTarget();
