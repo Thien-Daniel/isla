@@ -83,7 +83,8 @@ export type SystemHudEventPayload =
   | { kind: "caps_lock"; on: boolean }
   | { kind: "language"; code: string; name: string }
   | { kind: "arrow_key"; direction: ArrowDirection; win_snap?: boolean; snap_zone?: WindowSnapZone | null }
-  | { kind: "session_welcome"; reason: "startup" | "unlock" | "lock" };
+  | { kind: "session_welcome"; reason: "startup" | "unlock" | "lock" }
+  | { kind: "overlay_mode"; mode: "none" | "full_screen" | "gaming" };
 
 export type NotchVisualState =
   | "squish"
@@ -118,6 +119,8 @@ export type NotchVisualState =
   | "hud_charging"
   | "hud_low_battery"
   | "hud_welcome"
+  | "hud_fullscreen"
+  | "hud_gaming"
   | "launcher";
 
 export type MiniAppId =

@@ -8,6 +8,8 @@
 //! - System Master Volume, Mute (`SilentMode`), Display Brightness (`\\.\LCD`), & Clipboard watcher
 //! - `Win + Tab` & `Win + D` immune, non-activating Win32 Notch overlay cursor hit-testing
 
+use std::time::Instant;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -64,12 +66,29 @@ impl Default for NotchHitBounds {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayDisplayMode {
+    #[default]
+    None,
+    FullScreen,
+    Gaming,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OverlayHideState {
+    pub active_mode: OverlayDisplayMode,
+    pub entered_at: Option<Instant>,
+    pub hidden: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OverlayTickResult {
     pub cursor_inside: bool,
     pub passthrough: bool,
     pub clicked_outside: bool,
     pub fullscreen_hidden: bool,
+    pub mode_transition: Option<OverlayDisplayMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,6 +233,9 @@ pub enum SystemHudEvent {
     },
     SessionWelcome {
         reason: String,
+    },
+    OverlayMode {
+        mode: OverlayDisplayMode,
     },
 }
 
@@ -612,7 +634,7 @@ pub fn tick_overlay_cursor(
     was_mouse_down: &mut bool,
     tick_counter: &mut u32,
     hide_on_fullscreen: bool,
-    was_fullscreen_hidden: &mut bool,
+    hide_state: &mut OverlayHideState,
 ) -> OverlayTickResult {
     #[cfg(windows)]
     {
@@ -623,7 +645,7 @@ pub fn tick_overlay_cursor(
             was_mouse_down,
             tick_counter,
             hide_on_fullscreen,
-            was_fullscreen_hidden,
+            hide_state,
         )
     }
     #[cfg(not(windows))]
@@ -635,7 +657,7 @@ pub fn tick_overlay_cursor(
             was_mouse_down,
             tick_counter,
             hide_on_fullscreen,
-            was_fullscreen_hidden,
+            hide_state,
         );
         OverlayTickResult::default()
     }

@@ -859,7 +859,7 @@ export function SettingsApp() {
                         iSla Dynamic Island
                       </div>
                       <div class="set-row-sub">
-                        Tự động ẩn khỏi màn hình khi xem Video toàn màn hình (YouTube, VLC, F11) hoặc trình chiếu Slide.
+                        Tự động hiện thông báo rồi ẩn khỏi màn hình khi vào Full Screen (YouTube, VLC, F11, Slide) hoặc Gaming Mode.
                       </div>
                     </div>
                   </div>

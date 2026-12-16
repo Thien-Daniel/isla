@@ -20,7 +20,7 @@ use isla_os::{
     poll_live_os_state, read_clipboard_sequence, send_media_command, set_lcd_brightness,
     set_master_mute, set_master_volume, set_window_bounds_atomic, switch_input_language,
     tick_overlay_cursor, toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand,
-    MeetingAction, NotchHitBounds, SystemHudEvent,
+    MeetingAction, NotchHitBounds, OverlayHideState, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -776,7 +776,7 @@ pub fn run() {
                     let mut passthrough = true;
                     let mut was_mouse_down = false;
                     let mut was_inside = false;
-                    let mut was_fullscreen_hidden = false;
+                    let mut overlay_hide_state = OverlayHideState::default();
                     let mut tick_counter = 0u32;
 
                     while running_for_cursor.load(Ordering::SeqCst) {
@@ -793,9 +793,14 @@ pub fn run() {
                             &mut was_mouse_down,
                             &mut tick_counter,
                             hide_fs,
-                            &mut was_fullscreen_hidden,
+                            &mut overlay_hide_state,
                         );
                         passthrough = res.passthrough;
+
+                        if let Some(mode) = res.mode_transition {
+                            let _ = cursor_handle
+                                .emit("isla://hud-event", SystemHudEvent::OverlayMode { mode });
+                        }
 
                         if res.cursor_inside != was_inside {
                             was_inside = res.cursor_inside;

@@ -28,6 +28,7 @@ import {
   LocationSensorIcon,
   MeetingAvatarBadge,
   MicSensorIcon,
+  ModeOrbIcon,
   NetworkSignalIcon,
   NextIcon,
   PauseIcon,
@@ -181,6 +182,8 @@ type ExpandedOverlay =
   | "hud_charging"
   | "hud_low_battery"
   | "hud_welcome"
+  | "hud_fullscreen"
+  | "hud_gaming"
   | "launcher";
 
 export function NotchShell() {
@@ -235,6 +238,7 @@ export function NotchShell() {
   // Priority boot gate: keep all compact features (mic dot, media, BT, call) & HUD popups
   // hidden until the ~5.5s handwritten "Welcome to iSla" calligraphy finishes completely.
   const [welcomeBootLocked, setWelcomeBootLocked] = createSignal<boolean>(IS_TAURI);
+  const [overlayHiding, setOverlayHiding] = createSignal(false);
   // "Co lại rồi dãn ra" (Squish-then-Bloom) flags
   const [squishing, setSquishing] = createSignal(false);
   const [blooming, setBlooming] = createSignal(false);
@@ -254,6 +258,7 @@ export function NotchShell() {
   let callToastTimer: number | undefined;
   let privacyToastTimer: number | undefined;
   let hudDismissTimer: number | undefined;
+  let overlayHideTimer: number | undefined;
   let dialBlurTimer: number | undefined;
   let squishTimer: number | undefined;
   let bloomTimer: number | undefined;
@@ -341,6 +346,8 @@ export function NotchShell() {
     if (expanded === "hud_charging") return "hud_charging";
     if (expanded === "hud_low_battery") return "hud_low_battery";
     if (expanded === "hud_welcome") return "hud_welcome";
+    if (expanded === "hud_fullscreen") return "hud_fullscreen";
+    if (expanded === "hud_gaming") return "hud_gaming";
     if (expanded === "launcher") return "launcher";
     return underlyingCompactState();
   });
@@ -750,7 +757,10 @@ export function NotchShell() {
 
     const applySnapshot = (snap: LiveOsSnapshot) => {
       const inStartupWarmup =
-        welcomeBootLocked() || !hasHydratedOsSnapshot || performance.now() < startupGraceUntil;
+        welcomeBootLocked() ||
+        !hasHydratedOsSnapshot ||
+        performance.now() < startupGraceUntil ||
+        overlayHiding();
       const inBtShield = performance.now() < btConnectShieldUntil;
       hasHydratedOsSnapshot = true;
 
@@ -880,6 +890,34 @@ export function NotchShell() {
     };
 
     const applyHudEvent = (ev: SystemHudEventPayload) => {
+      if (ev.kind === "overlay_mode") {
+        window.clearTimeout(overlayHideTimer);
+        if (ev.mode === "none") {
+          setOverlayHiding(false);
+          if (expandedTarget() === "hud_fullscreen" || expandedTarget() === "hud_gaming") {
+            collapseExpanded();
+          }
+          return;
+        }
+        setOverlayHiding(false);
+        if (welcomeBootLocked()) setWelcomeBootLocked(false);
+        const target: ExpandedOverlay = ev.mode === "gaming" ? "hud_gaming" : "hud_fullscreen";
+        triggerSquishBloom(target);
+        overlayHideTimer = window.setTimeout(() => {
+          setOverlayHiding(true);
+          setExpandedTarget("none");
+        }, 1850);
+        return;
+      }
+
+      if (
+        overlayHiding() ||
+        expandedTarget() === "hud_fullscreen" ||
+        expandedTarget() === "hud_gaming"
+      ) {
+        return;
+      }
+
       // Never let background system HUDs cut off the Welcome calligraphy animation
       if (
         ev.kind !== "session_welcome" &&
@@ -1007,6 +1045,7 @@ export function NotchShell() {
       window.clearTimeout(callToastTimer);
       window.clearTimeout(privacyToastTimer);
       window.clearTimeout(hudDismissTimer);
+      window.clearTimeout(overlayHideTimer);
       window.clearTimeout(dialBlurTimer);
       clearMotionTimers();
       window.clearTimeout(gooOffTimer);
@@ -1452,6 +1491,7 @@ export function NotchShell() {
           absorbingSide() ? "is-absorbing-side" : "",
           collapsingStage1() ? "is-collapsing-stage1" : "",
           stretchingWings() ? "is-stretching-wings" : "",
+          overlayHiding() ? "is-overlay-hiding" : "",
         ]
           .filter(Boolean)
           .join(" ")}
@@ -1798,6 +1838,16 @@ export function NotchShell() {
                   speed={welcomeReason() === "lock" ? 0.75 : 0.9}
                   leadDelay={0.16}
                 />
+              </div>
+            </Show>
+
+            {/* 1:1 Full Screen Mode & Gaming Mode Pill (pop up then smoothly retract & hide) */}
+            <Show when={visualState() === "hud_fullscreen" || visualState() === "hud_gaming"}>
+              <div class="isla-mode-hud">
+                <ModeOrbIcon />
+                <span class="isla-mode-label">
+                  {visualState() === "hud_gaming" ? "Gaming Mode" : "Full Screen Mode"}
+                </span>
               </div>
             </Show>
 

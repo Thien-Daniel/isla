@@ -28,7 +28,15 @@
   justify-content: center;
   isolation: isolate;
   transform-origin: top center;
-  transition: transform 260ms var(--spring-size);
+  transition:
+    transform 260ms var(--spring-size),
+    opacity 240ms var(--ease-fade);
+}
+
+.isla-notch-cluster.is-overlay-hiding {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.84);
+  pointer-events: none;
 }
 
 .isla-notch-cluster.is-hovered[data-state="normal"],
@@ -310,6 +318,15 @@
   width: var(--notch-welcome-w);
   height: var(--notch-welcome-h);
   border-radius: var(--notch-welcome-r);
+}
+
+.isla-notch-cluster[data-state="hud_fullscreen"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_fullscreen"] .isla-pill-content,
+.isla-notch-cluster[data-state="hud_gaming"] .isla-pill-shape,
+.isla-notch-cluster[data-state="hud_gaming"] .isla-pill-content {
+  width: var(--notch-mode-w);
+  height: var(--notch-mode-h);
+  border-radius: var(--notch-mode-r);
 }
 
 .isla-notch-cluster[data-state="launcher"] .isla-pill-shape,
@@ -1859,6 +1876,53 @@
   justify-content: center;
   cursor: default;
   animation: islaWelcomeReveal 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ============================================================================
+   1:1 Full Screen Mode & Gaming Mode Pill (`hud_fullscreen`, `hud_gaming`)
+   ============================================================================ */
+.isla-mode-hud {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--notch-mode-w);
+  height: var(--notch-mode-h);
+  padding: 0 22px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  cursor: default;
+  animation: islaDelayedFade 240ms var(--ease-fade);
+}
+
+.isla-mode-orb {
+  flex-shrink: 0;
+  animation: islaModeOrbPulse 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.isla-mode-label {
+  color: #ffffff;
+  font-size: 18.5px;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+@keyframes islaModeOrbPulse {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.76);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @keyframes islaWelcomeReveal {

@@ -887,3 +887,59 @@ export function NetworkSignalIcon(props: { connected: boolean }) {
     </svg>
   );
 }
+
+/** 1:1 Glowing Mint-Emerald Concentric Orb icon for Full Screen Mode & Gaming Mode HUDs. */
+export function ModeOrbIcon() {
+  return (
+    <svg
+      class="isla-mode-orb"
+      width="44"
+      height="44"
+      viewBox="0 0 44 44"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id="isla-mode-orb-halo" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#36E8AC" stop-opacity="0.34" />
+          <stop offset="68%" stop-color="#14805F" stop-opacity="0.26" />
+          <stop offset="100%" stop-color="#0B4736" stop-opacity="0.18" />
+        </radialGradient>
+        <radialGradient id="isla-mode-orb-aura" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#C9FFF0" stop-opacity="0.92" />
+          <stop offset="48%" stop-color="#4DF2BC" stop-opacity="0.45" />
+          <stop offset="100%" stop-color="#2CE0A4" stop-opacity="0" />
+        </radialGradient>
+        <radialGradient id="isla-mode-orb-core" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#F2FFFC" />
+          <stop offset="65%" stop-color="#C8FFF1" />
+          <stop offset="100%" stop-color="#7AF7CE" />
+        </radialGradient>
+        <filter id="isla-mode-orb-glow" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="1.6" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+      <circle cx="22" cy="22" r="21" fill="url(#isla-mode-orb-halo)" />
+      <circle
+        cx="22"
+        cy="22"
+        r="15.5"
+        stroke="#52F0BC"
+        stroke-width="1.6"
+        filter="url(#isla-mode-orb-glow)"
+      />
+      <circle cx="22" cy="22" r="9.5" fill="url(#isla-mode-orb-aura)" />
+      <circle
+        cx="22"
+        cy="22"
+        r="4.8"
+        fill="url(#isla-mode-orb-core)"
+        filter="url(#isla-mode-orb-glow)"
+      />
+    </svg>
+  );
+}

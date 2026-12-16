@@ -11,10 +11,13 @@
 //!    any `HSHELL_WINDOWCREATED` shell registration is immediately Purged.
 
 use core::ffi::c_void;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::{w, GUID, PCWSTR, PROPVARIANT, PWSTR};
+use winreg::enums::HKEY_CURRENT_USER;
+use winreg::RegKey;
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED,
@@ -53,7 +56,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
-use crate::{NotchHitBounds, OverlayTickResult};
+use crate::{NotchHitBounds, OverlayDisplayMode, OverlayHideState, OverlayTickResult};
 
 static HIDDEN_OWNER_HWND: OnceLock<isize> = OnceLock::new();
 
@@ -385,6 +388,12 @@ pub fn set_window_bounds_atomic(raw_hwnd: isize, x: i32, y: i32, width: i32, hei
     }
 }
 
+const OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(2250);
+const GAME_CONFIG_CACHE_TTL: Duration = Duration::from_secs(10);
+
+static GAME_CONFIG_STORE_CACHE: OnceLock<Mutex<(Option<Instant>, HashSet<String>)>> =
+    OnceLock::new();
+
 pub fn tick_overlay_cursor(
     raw_hwnd: isize,
     bounds: NotchHitBounds,
@@ -392,7 +401,7 @@ pub fn tick_overlay_cursor(
     was_mouse_down: &mut bool,
     tick_counter: &mut u32,
     hide_on_fullscreen: bool,
-    was_fullscreen_hidden: &mut bool,
+    hide_state: &mut OverlayHideState,
 ) -> OverlayTickResult {
     if raw_hwnd == 0 {
         return OverlayTickResult {
@@ -400,6 +409,7 @@ pub fn tick_overlay_cursor(
             passthrough: currently_passthrough,
             clicked_outside: false,
             fullscreen_hidden: false,
+            mode_transition: None,
         };
     }
 
@@ -407,14 +417,18 @@ pub fn tick_overlay_cursor(
         let hwnd = HWND(raw_hwnd as *mut c_void);
         *tick_counter = tick_counter.wrapping_add(1);
 
-        // Check fullscreen video / slide presentation every 6 ticks (~150ms)
-        if !hide_on_fullscreen {
-            *was_fullscreen_hidden = false;
-        } else if *tick_counter % 6 == 0 || *was_fullscreen_hidden {
-            *was_fullscreen_hidden = is_fullscreen_video_or_presentation(hwnd);
-        }
+        // Check fullscreen video / slide presentation / gaming mode every 6 ticks (~150ms), or continuously while active
+        let detected = if !hide_on_fullscreen {
+            OverlayDisplayMode::None
+        } else if *tick_counter % 6 == 0 || hide_state.active_mode != OverlayDisplayMode::None {
+            detect_overlay_mode(hwnd)
+        } else {
+            hide_state.active_mode
+        };
 
-        if *was_fullscreen_hidden {
+        let mode_transition = advance_overlay_hide_state(hide_state, detected, Instant::now());
+
+        if hide_state.hidden {
             if IsWindowVisible(hwnd).as_bool() {
                 enforce_stealth_styles(hwnd, true);
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -424,6 +438,44 @@ pub fn tick_overlay_cursor(
                 passthrough: true,
                 clicked_outside: false,
                 fullscreen_hidden: true,
+                mode_transition,
+            };
+        }
+
+        if hide_state.active_mode != OverlayDisplayMode::None {
+            if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                enforce_stealth_styles(hwnd, true);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                delete_shell_tab(hwnd);
+            } else {
+                enforce_stealth_styles(hwnd, true);
+                if mode_transition.is_some() || (*tick_counter % 6 == 0) {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            return OverlayTickResult {
+                cursor_inside: false,
+                passthrough: true,
+                clicked_outside: false,
+                fullscreen_hidden: false,
+                mode_transition,
             };
         }
 
@@ -470,6 +522,7 @@ pub fn tick_overlay_cursor(
                 passthrough: currently_passthrough,
                 clicked_outside: false,
                 fullscreen_hidden: false,
+                mode_transition,
             };
         }
 
@@ -502,18 +555,216 @@ pub fn tick_overlay_cursor(
             passthrough: want_passthrough,
             clicked_outside: just_pressed && !inside,
             fullscreen_hidden: false,
+            mode_transition,
         }
     }
 }
 
-/// Detects true fullscreen video playback (YouTube, Netflix, VLC, browser F11),
-/// slide presentations (PowerPoint Slide Show, Presentation Mode), and fullscreen Direct3D apps
-/// on the Notch's monitor — while strictly ignoring Desktop (`Progman`/`WorkerW`), Taskbar,
-/// Alt+Tab / Task Switcher, WacOS shell/Mission Control overlays, and normal maximized windows!
-unsafe fn is_fullscreen_video_or_presentation(notch_hwnd: HWND) -> bool {
+fn advance_overlay_hide_state(
+    state: &mut OverlayHideState,
+    detected: OverlayDisplayMode,
+    now: Instant,
+) -> Option<OverlayDisplayMode> {
+    if detected == OverlayDisplayMode::None {
+        if state.active_mode != OverlayDisplayMode::None {
+            state.active_mode = OverlayDisplayMode::None;
+            state.entered_at = None;
+            state.hidden = false;
+            return Some(OverlayDisplayMode::None);
+        }
+        return None;
+    }
+
+    if detected != state.active_mode {
+        state.active_mode = detected;
+        state.entered_at = Some(now);
+        state.hidden = false;
+        return Some(detected);
+    }
+
+    if !state.hidden
+        && state
+            .entered_at
+            .is_some_and(|t| now.saturating_duration_since(t) >= OVERLAY_HIDE_DELAY)
+    {
+        state.hidden = true;
+    }
+
+    None
+}
+
+fn is_in_game_config_store(full_path_lower: &str) -> bool {
+    if full_path_lower.is_empty() {
+        return false;
+    }
+    let cache = GAME_CONFIG_STORE_CACHE.get_or_init(|| Mutex::new((None, HashSet::new())));
+    let Ok(mut guard) = cache.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    let needs_refresh = guard
+        .0
+        .is_none_or(|last| now.saturating_duration_since(last) >= GAME_CONFIG_CACHE_TTL);
+    if needs_refresh {
+        let mut entries = HashSet::new();
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(children) = hkcu.open_subkey("System\\GameConfigStore\\Children") {
+            for sub_name in children.enum_keys().flatten() {
+                if let Ok(sub_key) = children.open_subkey(&sub_name) {
+                    if let Ok(exe_path) = sub_key.get_value::<String, _>("MatchedExeFullPath") {
+                        let trimmed = exe_path.trim().to_ascii_lowercase();
+                        if !trimmed.is_empty() {
+                            entries.insert(trimmed);
+                        }
+                    }
+                }
+            }
+        }
+        guard.0 = Some(now);
+        guard.1 = entries;
+    }
+    guard.1.contains(full_path_lower)
+}
+
+fn is_known_fullscreen_media_or_presentation(exe: &str) -> bool {
+    matches!(
+        exe,
+        "chrome.exe"
+            | "msedge.exe"
+            | "brave.exe"
+            | "firefox.exe"
+            | "opera.exe"
+            | "vivaldi.exe"
+            | "arc.exe"
+            | "coccoc.exe"
+            | "zen.exe"
+            | "browser.exe"
+            | "vlc.exe"
+            | "mpv.exe"
+            | "potplayermini64.exe"
+            | "potplayermini.exe"
+            | "mpc-hc64.exe"
+            | "mpc-hc.exe"
+            | "mpc-be64.exe"
+            | "mpc-be.exe"
+            | "wmplayer.exe"
+            | "video.ui.exe"
+            | "microsoft.media.player.exe"
+            | "kodi.exe"
+            | "plex.exe"
+            | "jellyfinmediaplayer.exe"
+            | "stremio.exe"
+            | "netflix.exe"
+            | "powerpnt.exe"
+            | "wps.exe"
+            | "wpp.exe"
+            | "soffice.bin"
+            | "acrobat.exe"
+            | "acrord32.exe"
+            | "foxitpdfreader.exe"
+            | "figma.exe"
+            | "canva.exe"
+            | "code.exe"
+            | "windowsterminal.exe"
+            | "mstsc.exe"
+            | "obs64.exe"
+            | "obs32.exe"
+    )
+}
+
+fn is_known_game_class(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "UnityWndClass"
+            | "UnrealWindow"
+            | "SDL_app"
+            | "GLFW30"
+            | "LWJGL"
+            | "RiotWindowClass"
+            | "Valve001"
+            | "CryENGINE"
+            | "Direct3DWindowClass"
+            | "grcWindow"
+            | "LaunchUnrealUWindowsClient"
+    )
+}
+
+fn is_known_game_path(full_path_lower: &str) -> bool {
+    const GAME_PATH_MARKERS: &[&str] = &[
+        "\\steamapps\\common\\",
+        "\\epic games\\",
+        "\\riot games\\",
+        "\\hoyoplay\\games\\",
+        "\\genshin impact\\",
+        "\\honkai",
+        "\\ubisoft game launcher\\games\\",
+        "\\ea games\\",
+        "\\origin games\\",
+        "\\xboxgames\\",
+        "\\gog galaxy\\games\\",
+        "\\.minecraft\\",
+        "\\roblox\\versions\\",
+        "\\garena\\",
+    ];
+    GAME_PATH_MARKERS
+        .iter()
+        .any(|marker| full_path_lower.contains(marker))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_overlay_mode(
+    exe: &str,
+    full_path: &str,
+    class_name: &str,
+    quns_presentation: bool,
+    quns_d3d_fullscreen: bool,
+    quns_busy: bool,
+    covers_entire_monitor: bool,
+    borderless_or_no_frame: bool,
+    window_size_ok_for_game: bool,
+    in_game_config_store: bool,
+) -> OverlayDisplayMode {
+    if is_ignored_shell_class(class_name) || is_ignored_shell_exe(exe) {
+        return OverlayDisplayMode::None;
+    }
+
+    if quns_presentation || class_name == "screenClass" || (quns_busy && class_name == "screenClass")
+    {
+        return OverlayDisplayMode::FullScreen;
+    }
+
+    if is_known_fullscreen_media_or_presentation(exe) {
+        if quns_d3d_fullscreen || (covers_entire_monitor && borderless_or_no_frame) {
+            return OverlayDisplayMode::FullScreen;
+        }
+        return OverlayDisplayMode::None;
+    }
+
+    if in_game_config_store && window_size_ok_for_game {
+        return OverlayDisplayMode::Gaming;
+    }
+
+    if quns_d3d_fullscreen {
+        return OverlayDisplayMode::Gaming;
+    }
+
+    if covers_entire_monitor && borderless_or_no_frame {
+        if is_known_game_class(class_name) || is_known_game_path(full_path) {
+            return OverlayDisplayMode::Gaming;
+        }
+        return OverlayDisplayMode::FullScreen;
+    }
+
+    OverlayDisplayMode::None
+}
+
+/// Detects Full Screen Mode (YouTube, Netflix, VLC, browser F11, PowerPoint Slide Show) and
+/// Gaming Mode (Windows GameConfigStore / D3D fullscreen / game engines) on the Notch's monitor
+/// while strictly ignoring Desktop, Taskbar, Alt+Tab, and WacOS shell overlays.
+unsafe fn detect_overlay_mode(notch_hwnd: HWND) -> OverlayDisplayMode {
     let fg = GetForegroundWindow();
     if fg.0.is_null() || fg == notch_hwnd {
-        return false;
+        return OverlayDisplayMode::None;
     }
 
     let mut class_buf = [0u16; 64];
@@ -524,68 +775,71 @@ unsafe fn is_fullscreen_video_or_presentation(notch_hwnd: HWND) -> bool {
         String::new()
     };
 
-    // 1. Never hide for Desktop, Windows Taskbar, Alt+Tab Switcher, Start Menu, or Shell overlays
     if is_ignored_shell_class(&class_name) {
-        return false;
+        return OverlayDisplayMode::None;
     }
 
-    // 2. Never hide for Windows Shell processes, WacOS Shell / Mission Control / Alt+Tab, or iSla itself!
-    if let Some(exe) = hwnd_exe_basename(fg) {
-        if is_ignored_shell_exe(&exe) {
-            return false;
-        }
+    let (full_path, exe) = hwnd_exe_paths(fg).unwrap_or_default();
+    if is_ignored_shell_exe(&exe) {
+        return OverlayDisplayMode::None;
     }
 
     // Check if foreground window is on the same monitor as our Notch
     let notch_mon = MonitorFromWindow(notch_hwnd, MONITOR_DEFAULTTOPRIMARY);
     let fg_mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
     if notch_mon != fg_mon {
-        return false;
+        return OverlayDisplayMode::None;
     }
 
-    // 3. Official Windows Shell Presentation / D3D Fullscreen Notification State
-    if let Ok(state) = SHQueryUserNotificationState() {
-        if state == QUNS_PRESENTATION_MODE || state == QUNS_RUNNING_D3D_FULL_SCREEN {
-            return true;
-        }
-        if state == QUNS_BUSY && class_name == "screenClass" {
-            return true;
-        }
-    }
+    let (quns_presentation, quns_d3d_fullscreen, quns_busy) = match SHQueryUserNotificationState() {
+        Ok(state) => (
+            state == QUNS_PRESENTATION_MODE,
+            state == QUNS_RUNNING_D3D_FULL_SCREEN,
+            state == QUNS_BUSY,
+        ),
+        Err(_) => (false, false, false),
+    };
 
-    // 4. PowerPoint / Browser HTML5 Fullscreen Video / VLC / F11 geometry check
     let mut mon_info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    if !GetMonitorInfoW(notch_mon, &mut mon_info).as_bool() {
-        return false;
-    }
-
     let mut fg_rect = RECT::default();
-    if GetWindowRect(fg, &mut fg_rect).is_err() {
-        return false;
-    }
-
-    let mon = mon_info.rcMonitor;
-    let covers_entire_monitor = fg_rect.left <= mon.left
-        && fg_rect.top <= mon.top
-        && fg_rect.right >= mon.right
-        && fg_rect.bottom >= mon.bottom;
-
-    if !covers_entire_monitor {
-        return false;
-    }
-
-    if class_name == "screenClass" {
-        return true;
-    }
+    let (covers_entire_monitor, window_size_ok_for_game) =
+        if GetMonitorInfoW(notch_mon, &mut mon_info).as_bool()
+            && GetWindowRect(fg, &mut fg_rect).is_ok()
+        {
+            let mon = mon_info.rcMonitor;
+            let covers = fg_rect.left <= mon.left
+                && fg_rect.top <= mon.top
+                && fg_rect.right >= mon.right
+                && fg_rect.bottom >= mon.bottom;
+            let fg_w = fg_rect.right - fg_rect.left;
+            let fg_h = fg_rect.bottom - fg_rect.top;
+            (covers, fg_w >= 640 && fg_h >= 400)
+        } else {
+            (false, false)
+        };
 
     let style = GetWindowLongPtrW(fg, GWL_STYLE);
     let has_caption = (style & (WS_CAPTION.0 as isize)) == (WS_CAPTION.0 as isize);
     let has_thickframe = (style & (WS_THICKFRAME.0 as isize)) != 0;
+    let borderless_or_no_frame = !has_caption || !has_thickframe;
 
-    !has_caption || !has_thickframe
+    let in_game_config_store = is_in_game_config_store(&full_path);
+
+    classify_overlay_mode(
+        &exe,
+        &full_path,
+        &class_name,
+        quns_presentation,
+        quns_d3d_fullscreen,
+        quns_busy,
+        covers_entire_monitor,
+        borderless_or_no_frame,
+        window_size_ok_for_game,
+        in_game_config_store,
+    )
 }
 
 fn is_ignored_shell_class(class_name: &str) -> bool {
@@ -619,7 +873,7 @@ fn is_ignored_shell_exe(exe: &str) -> bool {
         || exe.contains("seelen")
 }
 
-unsafe fn hwnd_exe_basename(hwnd: HWND) -> Option<String> {
+unsafe fn hwnd_exe_paths(hwnd: HWND) -> Option<(String, String)> {
     let mut pid = 0u32;
     let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
     if pid == 0 {
@@ -639,9 +893,13 @@ unsafe fn hwnd_exe_basename(hwnd: HWND) -> Option<String> {
     if !ok || size == 0 {
         return None;
     }
-    let full = String::from_utf16_lossy(&buf[..size as usize]);
-    let base = full.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
-    Some(base)
+    let full = String::from_utf16_lossy(&buf[..size as usize]).to_ascii_lowercase();
+    let base = full.rsplit(['\\', '/']).next()?.to_string();
+    Some((full, base))
+}
+
+unsafe fn hwnd_exe_basename(hwnd: HWND) -> Option<String> {
+    hwnd_exe_paths(hwnd).map(|(_, base)| base)
 }
 
 unsafe fn is_desktop_or_shell_foreground() -> bool {
@@ -663,4 +921,167 @@ unsafe fn is_desktop_or_shell_foreground() -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_fullscreen_and_gaming_modes() {
+        assert_eq!(
+            classify_overlay_mode(
+                "chrome.exe",
+                "c:\\program files\\google\\chrome\\application\\chrome.exe",
+                "Chrome_WidgetWin_1",
+                false,
+                false,
+                false,
+                true,
+                true,
+                true,
+                false,
+            ),
+            OverlayDisplayMode::FullScreen
+        );
+
+        assert_eq!(
+            classify_overlay_mode(
+                "chrome.exe",
+                "c:\\program files\\google\\chrome\\application\\chrome.exe",
+                "Chrome_WidgetWin_1",
+                false,
+                false,
+                false,
+                false,
+                false,
+                true,
+                false,
+            ),
+            OverlayDisplayMode::None
+        );
+
+        assert_eq!(
+            classify_overlay_mode(
+                "powerpnt.exe",
+                "c:\\program files\\microsoft office\\root\\office16\\powerpnt.exe",
+                "screenClass",
+                true,
+                false,
+                true,
+                true,
+                true,
+                true,
+                false,
+            ),
+            OverlayDisplayMode::FullScreen
+        );
+
+        assert_eq!(
+            classify_overlay_mode(
+                "zenlesszonezero.exe",
+                "c:\\program files\\hoyoplay\\games\\zenlesszonezero game\\zenlesszonezero.exe",
+                "UnityWndClass",
+                false,
+                false,
+                false,
+                false,
+                false,
+                true,
+                true,
+            ),
+            OverlayDisplayMode::Gaming
+        );
+
+        assert_eq!(
+            classify_overlay_mode(
+                "mygame.exe",
+                "d:\\games\\mygame.exe",
+                "GameWnd",
+                false,
+                true,
+                false,
+                true,
+                true,
+                true,
+                false,
+            ),
+            OverlayDisplayMode::Gaming
+        );
+
+        assert_eq!(
+            classify_overlay_mode(
+                "eldenring.exe",
+                "d:\\steamlibrary\\steamapps\\common\\elden ring\\game\\eldenring.exe",
+                "ELDEN RING",
+                false,
+                false,
+                false,
+                true,
+                true,
+                true,
+                false,
+            ),
+            OverlayDisplayMode::Gaming
+        );
+
+        assert_eq!(
+            classify_overlay_mode(
+                "explorer.exe",
+                "c:\\windows\\explorer.exe",
+                "Progman",
+                false,
+                true,
+                false,
+                true,
+                true,
+                true,
+                true,
+            ),
+            OverlayDisplayMode::None
+        );
+    }
+
+    #[test]
+    fn overlay_hide_state_pops_up_then_hides_and_restores() {
+        let mut state = OverlayHideState::default();
+        let t0 = Instant::now();
+
+        assert_eq!(
+            advance_overlay_hide_state(&mut state, OverlayDisplayMode::Gaming, t0),
+            Some(OverlayDisplayMode::Gaming)
+        );
+        assert!(!state.hidden);
+
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::Gaming,
+                t0 + Duration::from_millis(1800)
+            ),
+            None
+        );
+        assert!(!state.hidden);
+
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::Gaming,
+                t0 + OVERLAY_HIDE_DELAY
+            ),
+            None
+        );
+        assert!(state.hidden);
+
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::None,
+                t0 + Duration::from_millis(3000)
+            ),
+            Some(OverlayDisplayMode::None)
+        );
+        assert!(!state.hidden);
+        assert_eq!(state.active_mode, OverlayDisplayMode::None);
+    }
 }
