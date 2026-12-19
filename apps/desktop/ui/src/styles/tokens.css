@@ -21,9 +21,9 @@
   --isla-dot-location: #0a84ff;
 
   /* Squish anticipation state ("co lại rồi dãn ra") */
-  --notch-squish-w: 94px;
-  --notch-squish-h: 27px;
-  --notch-squish-r: 13.5px;
+  --notch-squish-w: 98px;
+  --notch-squish-h: 28px;
+  --notch-squish-r: 14px;
 
   --notch-normal-w: 114px;
   --notch-normal-h: 32px;
@@ -100,15 +100,55 @@
   --notch-connected-h: 80px;
   --notch-connected-r: 40px;
 
-  /* Smooth ease-in-out motion curves for expand ("bung ra") and collapse ("thu vào") */
-  --spring-size: cubic-bezier(0.42, 0, 0.2, 1);
-  --spring-bloom: cubic-bezier(0.38, 0, 0.22, 1.12);
-  --spring-wings: cubic-bezier(0.38, 0, 0.22, 1.12);
-  --spring-jelly: cubic-bezier(0.38, 0, 0.24, 1.18);
-  --ease-squish: cubic-bezier(0.45, 0, 0.55, 1);
-  --ease-radius: cubic-bezier(0.42, 0, 0.2, 1);
-  --ease-collapse: cubic-bezier(0.45, 0, 0.25, 1);
-  --ease-fade: cubic-bezier(0.42, 0, 0.58, 1);
+  /* Underdamped jelly spring physics with anisotropic X/Y inertia (fallback curves) */
+  --spring-size: cubic-bezier(0.22, 1.08, 0.34, 1);
+  --spring-expand-x: cubic-bezier(0.18, 0.92, 0.28, 1.08);
+  --spring-expand-y: cubic-bezier(0.22, 0.86, 0.30, 1.06);
+  --spring-collapse-x: cubic-bezier(0.22, 0.90, 0.30, 1.06);
+  --spring-collapse-y: cubic-bezier(0.20, 0.94, 0.32, 1.04);
+  --spring-bloom: var(--spring-expand-x);
+  --spring-wings: cubic-bezier(0.18, 0.95, 0.28, 1.10);
+  --spring-jelly: cubic-bezier(0.18, 0.96, 0.26, 1.14);
+  --spring-hover: cubic-bezier(0.20, 0.95, 0.30, 1.12);
+  --ease-squish: cubic-bezier(0.32, 0, 0.84, 0.22);
+  --ease-retract-pass: cubic-bezier(0.22, 0.55, 0.52, 0.98);
+  --ease-radius: cubic-bezier(0.22, 0.88, 0.32, 1.03);
+  --ease-collapse: cubic-bezier(0.22, 0.55, 0.52, 0.98);
+  --ease-fade: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-expand-x: linear(
+      0, 0.215 6%, 0.455 12%, 0.742 20%, 0.946 28%, 1.048 36%,
+      1.072 44%, 1.044 54%, 1.006 66%, 0.994 78%, 0.998 90%, 1
+    );
+    --spring-expand-y: linear(
+      0, 0.155 6%, 0.448 14%, 0.726 22%, 0.928 30%, 1.028 38%,
+      1.054 46%, 1.032 58%, 1.003 72%, 0.997 85%, 1
+    );
+    --spring-collapse-x: linear(
+      0, 0.19 7%, 0.48 16%, 0.76 25%, 0.95 34%, 1.042 43%,
+      1.055 50%, 1.028 62%, 1.003 76%, 0.997 88%, 1
+    );
+    --spring-collapse-y: linear(
+      0, 0.22 7%, 0.52 16%, 0.79 25%, 0.96 33%, 1.038 42%,
+      1.045 48%, 1.022 60%, 1.002 74%, 0.998 87%, 1
+    );
+    --spring-bloom: var(--spring-expand-x);
+    --spring-wings: linear(
+      0, 0.26 6%, 0.54 13%, 0.81 21%, 0.98 29%, 1.068 38%,
+      1.084 44%, 1.052 55%, 1.01 68%, 0.993 80%, 0.998 90%, 1
+    );
+    --spring-jelly: linear(
+      0, 0.24 6%, 0.52 13%, 0.80 21%, 0.99 29%, 1.092 38%,
+      1.112 44%, 1.068 55%, 1.012 68%, 0.990 80%, 0.997 90%, 1
+    );
+    --spring-hover: linear(
+      0, 0.28 8%, 0.68 20%, 0.96 32%, 1.065 45%, 1.025 62%, 0.996 80%, 1
+    );
+    --spring-size: var(--spring-expand-x);
+  }
 }
 
 *,

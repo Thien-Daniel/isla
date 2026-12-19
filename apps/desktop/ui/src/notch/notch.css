@@ -28,7 +28,9 @@
   justify-content: center;
   isolation: isolate;
   transform-origin: top center;
+  will-change: transform, scale;
   transition:
+    scale 320ms var(--spring-hover),
     transform 260ms var(--spring-size),
     opacity 240ms var(--ease-fade);
 }
@@ -44,8 +46,34 @@
 .isla-notch-cluster.is-hovered[data-state="call"],
 .isla-notch-cluster.is-hovered[data-state="timer_compact"],
 .isla-notch-cluster.is-hovered[data-state="playing"],
-.isla-notch-cluster.is-hovered[data-state="connect"] {
-  transform: scale(1.035);
+.isla-notch-cluster.is-hovered[data-state="connect"],
+.isla-notch-cluster.is-hovered[data-state="during_playback"],
+.isla-notch-cluster.is-hovered[data-state="playing_with_call"],
+.isla-notch-cluster.is-hovered[data-state="call_with_bt"],
+.isla-notch-cluster.is-hovered[data-state="during_playback_with_call"] {
+  scale: 1.036 1.028;
+}
+
+.isla-notch-cluster[data-state="normal"]:active,
+.isla-notch-cluster[data-state="privacy"]:active,
+.isla-notch-cluster[data-state="call"]:active,
+.isla-notch-cluster[data-state="timer_compact"]:active,
+.isla-notch-cluster[data-state="playing"]:active,
+.isla-notch-cluster[data-state="connect"]:active {
+  scale: 0.968 0.948;
+  transition: scale 85ms var(--ease-squish);
+}
+
+.isla-notch-cluster.is-blooming:not(.is-overlay-hiding) {
+  animation: islaJellyExpandImpulse 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.isla-notch-cluster.is-collapsing-rebound:not(.is-overlay-hiding) {
+  animation: islaJellyCollapseCushion 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.isla-notch-cluster.is-stretching-wings:not(.is-overlay-hiding) {
+  animation: islaJellyWingImpulse 430ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* ============================================================================
@@ -69,22 +97,22 @@
   height: var(--notch-normal-h);
   border-radius: var(--notch-normal-r);
   transition:
-    width 400ms var(--spring-size),
-    height 400ms var(--spring-size),
-    border-radius 320ms var(--ease-radius),
-    opacity 190ms var(--ease-fade);
+    width 460ms var(--spring-expand-x),
+    height 505ms var(--spring-expand-y),
+    border-radius 340ms var(--ease-radius),
+    opacity 160ms var(--ease-fade);
 }
 
-/* Beat 1 of Squish-then-Bloom ("Co lại"): fast inward squeeze */
+/* Beat 1 of Squish-then-Bloom ("Co lại"): taut inward coil */
 .isla-notch-cluster[data-state="squish"] .isla-pill-shape,
 .isla-notch-cluster[data-state="squish"] .isla-pill-content {
   width: var(--notch-squish-w);
   height: var(--notch-squish-h);
   border-radius: var(--notch-squish-r);
   transition:
-    width 115ms var(--ease-squish),
-    height 115ms var(--ease-squish),
-    border-radius 115ms var(--ease-squish);
+    width 92ms var(--ease-squish),
+    height 92ms var(--ease-squish),
+    border-radius 92ms var(--ease-squish);
 }
 
 .isla-notch-cluster[data-state="squish"] .isla-bubble-shape,
@@ -96,19 +124,60 @@
   margin-right: 0px;
   opacity: 0;
   transition:
-    width 110ms var(--ease-squish),
-    margin-left 110ms var(--ease-squish),
-    margin-right 110ms var(--ease-squish),
-    opacity 90ms linear;
+    width 90ms var(--ease-squish),
+    height 90ms var(--ease-squish),
+    margin-left 90ms var(--ease-squish),
+    margin-right 90ms var(--ease-squish),
+    transform 90ms var(--ease-squish),
+    opacity 75ms linear;
 }
 
-/* Beat 2 of Squish-then-Bloom ("Dãn ra"): lively spring bloom */
+/* Beat 2 of Squish-then-Bloom & Direct Expand ("Dãn ra"): anisotropic spring bloom */
 .isla-notch-cluster.is-blooming .isla-pill-shape,
 .isla-notch-cluster.is-blooming .isla-pill-content {
   transition:
-    width 380ms var(--spring-bloom),
-    height 380ms var(--spring-bloom),
-    border-radius 280ms var(--ease-radius);
+    width 480ms var(--spring-expand-x),
+    height 525ms var(--spring-expand-y),
+    border-radius 340ms var(--ease-radius),
+    opacity 80ms linear;
+}
+
+.isla-notch-cluster.is-blooming .isla-left-bubble-shape,
+.isla-notch-cluster.is-blooming .isla-left-bubble-content,
+.isla-notch-cluster.is-blooming .isla-bubble-shape,
+.isla-notch-cluster.is-blooming .isla-bubble-content {
+  transition:
+    width 480ms var(--spring-expand-x),
+    height 525ms var(--spring-expand-y),
+    border-radius 340ms var(--ease-radius),
+    margin-left 480ms var(--spring-expand-x),
+    margin-right 480ms var(--spring-expand-x),
+    transform 480ms var(--spring-jelly),
+    opacity 80ms linear;
+}
+
+/* Direct Collapse to `normal` or side bubble: faster vertical settle with cushion rebound */
+.isla-notch-cluster.is-collapsing-rebound[data-state] .isla-pill-shape,
+.isla-notch-cluster.is-collapsing-rebound[data-state] .isla-pill-content {
+  transition:
+    width 455ms var(--spring-collapse-x),
+    height 410ms var(--spring-collapse-y),
+    border-radius 310ms var(--ease-radius),
+    opacity 150ms var(--ease-fade);
+}
+
+.isla-notch-cluster.is-collapsing-rebound[data-state] .isla-left-bubble-shape,
+.isla-notch-cluster.is-collapsing-rebound[data-state] .isla-left-bubble-content,
+.isla-notch-cluster.is-collapsing-rebound[data-state] .isla-bubble-shape,
+.isla-notch-cluster.is-collapsing-rebound[data-state] .isla-bubble-content {
+  transition:
+    width 455ms var(--spring-collapse-x),
+    height 410ms var(--spring-collapse-y),
+    border-radius 310ms var(--ease-radius),
+    margin-left 455ms var(--spring-collapse-x),
+    margin-right 455ms var(--spring-collapse-x),
+    transform 460ms var(--spring-jelly),
+    opacity 140ms var(--ease-fade);
 }
 
 /* Beat 1 of Task-Drop Absorb -> Retract -> Rebloom:
@@ -126,46 +195,64 @@
   border-radius: var(--notch-compact-r);
 }
 
-.isla-notch-cluster.is-absorbing-side .isla-left-bubble-shape,
-.isla-notch-cluster.is-absorbing-side .isla-left-bubble-content,
-.isla-notch-cluster.is-absorbing-side .isla-bubble-shape,
-.isla-notch-cluster.is-absorbing-side .isla-bubble-content {
+.isla-notch-cluster.is-absorbing-side[data-state] .isla-left-bubble-shape,
+.isla-notch-cluster.is-absorbing-side[data-state] .isla-bubble-shape {
   transition:
-    width 175ms cubic-bezier(0.36, 0, 0.2, 1),
-    height 175ms cubic-bezier(0.36, 0, 0.2, 1),
-    margin-left 175ms cubic-bezier(0.36, 0, 0.2, 1),
-    margin-right 175ms cubic-bezier(0.36, 0, 0.2, 1),
-    transform 175ms cubic-bezier(0.36, 0, 0.2, 1),
-    opacity 135ms ease-out;
+    width 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    height 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    margin-left 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    margin-right 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    transform 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    opacity 40ms linear 115ms;
 }
 
-.isla-notch-cluster.is-collapsing-stage1 .isla-pill-shape,
-.isla-notch-cluster.is-collapsing-stage1 .isla-pill-content {
+.isla-notch-cluster.is-absorbing-side[data-state] .isla-left-bubble-content,
+.isla-notch-cluster.is-absorbing-side[data-state] .isla-bubble-content {
   transition:
-    width 205ms var(--ease-collapse),
-    height 205ms var(--ease-collapse),
-    border-radius 195ms var(--ease-collapse);
+    width 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    height 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    margin-left 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    margin-right 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    transform 155ms cubic-bezier(0.32, 0, 0.58, 1),
+    opacity 100ms ease-out;
 }
 
-.isla-notch-cluster.is-collapsing-stage1 .isla-left-bubble-shape,
-.isla-notch-cluster.is-collapsing-stage1 .isla-left-bubble-content,
-.isla-notch-cluster.is-collapsing-stage1 .isla-bubble-shape,
-.isla-notch-cluster.is-collapsing-stage1 .isla-bubble-content {
+.isla-notch-cluster.is-collapsing-stage1[data-state] .isla-pill-shape,
+.isla-notch-cluster.is-collapsing-stage1[data-state] .isla-pill-content {
   transition:
-    width 190ms var(--ease-collapse),
-    height 190ms var(--ease-collapse),
-    margin-left 190ms var(--ease-collapse),
-    margin-right 190ms var(--ease-collapse),
-    transform 190ms var(--ease-collapse),
-    opacity 145ms ease-out;
+    width 148ms var(--ease-retract-pass),
+    height 138ms var(--ease-retract-pass),
+    border-radius 138ms var(--ease-retract-pass);
 }
 
-.isla-notch-cluster.is-stretching-wings .isla-pill-shape,
-.isla-notch-cluster.is-stretching-wings .isla-pill-content {
+.isla-notch-cluster.is-collapsing-stage1[data-state] .isla-left-bubble-shape,
+.isla-notch-cluster.is-collapsing-stage1[data-state] .isla-bubble-shape {
   transition:
-    width 350ms var(--spring-wings),
-    height 310ms var(--spring-wings),
-    border-radius 250ms var(--ease-radius);
+    width 145ms var(--ease-retract-pass),
+    height 145ms var(--ease-retract-pass),
+    margin-left 145ms var(--ease-retract-pass),
+    margin-right 145ms var(--ease-retract-pass),
+    transform 145ms var(--ease-retract-pass),
+    opacity 40ms linear 105ms;
+}
+
+.isla-notch-cluster.is-collapsing-stage1[data-state] .isla-left-bubble-content,
+.isla-notch-cluster.is-collapsing-stage1[data-state] .isla-bubble-content {
+  transition:
+    width 145ms var(--ease-retract-pass),
+    height 145ms var(--ease-retract-pass),
+    margin-left 145ms var(--ease-retract-pass),
+    margin-right 145ms var(--ease-retract-pass),
+    transform 145ms var(--ease-retract-pass),
+    opacity 95ms ease-out;
+}
+
+.isla-notch-cluster.is-stretching-wings[data-state] .isla-pill-shape,
+.isla-notch-cluster.is-stretching-wings[data-state] .isla-pill-content {
+  transition:
+    width 435ms var(--spring-wings),
+    height 390ms var(--spring-wings),
+    border-radius 280ms var(--ease-radius);
 }
 
 .isla-pill-shape {
@@ -176,36 +263,36 @@
   background: var(--isla-notch-bg);
   border-radius: var(--notch-split-bubble-r);
   width: 0px;
-  height: var(--notch-compact-h);
+  height: var(--notch-split-bubble);
   margin-right: 0px;
   opacity: 0;
-  transform: translateX(16px) scale(0.5);
-  transform-origin: left top;
+  transform: translateX(22px) scale(0.66);
+  transform-origin: right center;
   transition:
-    width 430ms var(--spring-size),
-    height 430ms var(--spring-size),
+    width 455ms var(--spring-expand-x),
+    height 455ms var(--spring-expand-x),
     border-radius 330ms var(--ease-radius),
-    margin-right 430ms var(--spring-size),
-    transform 450ms var(--spring-jelly),
-    opacity 190ms var(--ease-fade);
+    margin-right 455ms var(--spring-expand-x),
+    transform 480ms var(--spring-jelly),
+    opacity 45ms linear 130ms;
 }
 
 .isla-bubble-shape {
   background: var(--isla-notch-bg);
   border-radius: var(--notch-split-bubble-r);
   width: 0px;
-  height: var(--notch-compact-h);
+  height: var(--notch-split-bubble);
   margin-left: 0px;
   opacity: 0;
-  transform: translateX(-16px) scale(0.5);
-  transform-origin: right top;
+  transform: translateX(-22px) scale(0.66);
+  transform-origin: left center;
   transition:
-    width 430ms var(--spring-size),
-    height 430ms var(--spring-size),
+    width 455ms var(--spring-expand-x),
+    height 455ms var(--spring-expand-x),
     border-radius 330ms var(--ease-radius),
-    margin-left 430ms var(--spring-size),
-    transform 450ms var(--spring-jelly),
-    opacity 190ms var(--ease-fade);
+    margin-left 455ms var(--spring-expand-x),
+    transform 480ms var(--spring-jelly),
+    opacity 45ms linear 130ms;
 }
 
 /* ============================================================================
@@ -370,6 +457,14 @@
 
 /* Left circular Call bubble active in `playing_with_call` & `during_playback_with_call` */
 .isla-notch-cluster[data-state="playing_with_call"] .isla-left-bubble-shape,
+.isla-notch-cluster[data-state="during_playback_with_call"] .isla-left-bubble-shape {
+  transition-property: width, height, border-radius, margin-right, transform, opacity;
+  transition-duration: 455ms, 455ms, 330ms, 455ms, 480ms, 35ms;
+  transition-timing-function: var(--spring-expand-x), var(--spring-expand-x), var(--ease-radius), var(--spring-expand-x), var(--spring-jelly), linear;
+  transition-delay: 0ms, 0ms, 0ms, 0ms, 0ms, 0ms;
+}
+
+.isla-notch-cluster[data-state="playing_with_call"] .isla-left-bubble-shape,
 .isla-notch-cluster[data-state="playing_with_call"] .isla-left-bubble-content,
 .isla-notch-cluster[data-state="during_playback_with_call"] .isla-left-bubble-shape,
 .isla-notch-cluster[data-state="during_playback_with_call"] .isla-left-bubble-content {
@@ -381,7 +476,16 @@
   transform: translateX(0) scale(1);
 }
 
-/* Right circular Earbuds bubble active in `during_playback`, `call_with_bt` & `during_playback_with_call` */
+/* Right circular Earbuds/Timer bubble active in `during_playback`, `call_with_bt` & `during_playback_with_call` */
+.isla-notch-cluster[data-state="during_playback"] .isla-bubble-shape,
+.isla-notch-cluster[data-state="call_with_bt"] .isla-bubble-shape,
+.isla-notch-cluster[data-state="during_playback_with_call"] .isla-bubble-shape {
+  transition-property: width, height, border-radius, margin-left, transform, opacity;
+  transition-duration: 455ms, 455ms, 330ms, 455ms, 480ms, 35ms;
+  transition-timing-function: var(--spring-expand-x), var(--spring-expand-x), var(--ease-radius), var(--spring-expand-x), var(--spring-jelly), linear;
+  transition-delay: 0ms, 0ms, 0ms, 0ms, 0ms, 0ms;
+}
+
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-shape,
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-content,
 .isla-notch-cluster[data-state="call_with_bt"] .isla-bubble-shape,
@@ -396,6 +500,17 @@
   transform: translateX(0) scale(1);
 }
 
+/* Keep pill opaque while side-origin card draws metaball liquid out of it */
+.isla-notch-cluster[data-state="call_left"] .isla-pill-shape,
+.isla-notch-cluster[data-state="connected_right"] .isla-pill-shape,
+.isla-notch-cluster[data-state="timer_running_right"] .isla-pill-shape {
+  transition:
+    width 460ms var(--spring-expand-x),
+    height 505ms var(--spring-expand-y),
+    border-radius 340ms var(--ease-radius),
+    opacity 55ms linear 210ms;
+}
+
 /* Left-Origin Call Card bloom (`call_left`) */
 .isla-notch-cluster[data-state="call_left"] .isla-pill-shape,
 .isla-notch-cluster[data-state="call_left"] .isla-pill-content,
@@ -407,6 +522,13 @@
   border-radius: var(--notch-compact-r);
   opacity: 0;
   pointer-events: none;
+}
+
+.isla-notch-cluster[data-state="call_left"] .isla-left-bubble-shape {
+  transition-property: width, height, border-radius, margin-right, transform, opacity;
+  transition-duration: 480ms, 525ms, 340ms, 480ms, 480ms, 35ms;
+  transition-timing-function: var(--spring-expand-x), var(--spring-expand-y), var(--ease-radius), var(--spring-expand-x), var(--spring-jelly), linear;
+  transition-delay: 0ms, 0ms, 0ms, 0ms, 0ms, 0ms;
 }
 
 .isla-notch-cluster[data-state="call_left"] .isla-left-bubble-shape,
@@ -433,6 +555,14 @@
   border-radius: var(--notch-compact-r);
   opacity: 0;
   pointer-events: none;
+}
+
+.isla-notch-cluster[data-state="connected_right"] .isla-bubble-shape,
+.isla-notch-cluster[data-state="timer_running_right"] .isla-bubble-shape {
+  transition-property: width, height, border-radius, margin-left, transform, opacity;
+  transition-duration: 480ms, 525ms, 340ms, 480ms, 480ms, 35ms;
+  transition-timing-function: var(--spring-expand-x), var(--spring-expand-y), var(--ease-radius), var(--spring-expand-x), var(--spring-jelly), linear;
+  transition-delay: 0ms, 0ms, 0ms, 0ms, 0ms, 0ms;
 }
 
 .isla-notch-cluster[data-state="connected_right"] .isla-bubble-shape,
@@ -486,7 +616,7 @@
   background: transparent;
   padding: 0;
   width: 0px;
-  height: var(--notch-compact-h);
+  height: var(--notch-split-bubble);
   margin-right: 0px;
   border-radius: var(--notch-split-bubble-r);
   opacity: 0;
@@ -498,22 +628,29 @@
   cursor: pointer;
   color: var(--isla-text-primary);
   text-align: left;
-  transform: translateX(16px) scale(0.5);
-  transform-origin: left top;
+  transform: translateX(22px) scale(0.66);
+  transform-origin: right center;
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
   transition:
-    width 430ms var(--spring-size),
-    height 430ms var(--spring-size),
+    width 455ms var(--spring-expand-x),
+    height 455ms var(--spring-expand-x),
     border-radius 330ms var(--ease-radius),
-    margin-right 430ms var(--spring-size),
-    transform 450ms var(--spring-jelly),
-    opacity 190ms var(--ease-fade);
+    margin-right 455ms var(--spring-expand-x),
+    transform 480ms var(--spring-jelly),
+    opacity 100ms ease-out;
 }
 
 .isla-notch-cluster[data-state="playing_with_call"] .isla-left-bubble-content,
 .isla-notch-cluster[data-state="during_playback_with_call"] .isla-left-bubble-content,
 .isla-notch-cluster[data-state="call_left"] .isla-left-bubble-content {
   pointer-events: auto;
+  transition:
+    width 455ms var(--spring-expand-x),
+    height 455ms var(--spring-expand-x),
+    border-radius 330ms var(--ease-radius),
+    margin-right 455ms var(--spring-expand-x),
+    transform 480ms var(--spring-jelly),
+    opacity 170ms var(--ease-fade) 45ms;
 }
 
 .isla-notch-cluster[data-state="playing_with_call"] .isla-left-bubble-content:hover,
@@ -528,7 +665,7 @@
   background: transparent;
   padding: 0;
   width: 0px;
-  height: var(--notch-compact-h);
+  height: var(--notch-split-bubble);
   margin-left: 0px;
   border-radius: var(--notch-split-bubble-r);
   opacity: 0;
@@ -540,16 +677,16 @@
   cursor: pointer;
   color: var(--isla-text-primary);
   text-align: left;
-  transform: translateX(-16px) scale(0.5);
-  transform-origin: right top;
+  transform: translateX(-22px) scale(0.66);
+  transform-origin: left center;
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
   transition:
-    width 430ms var(--spring-size),
-    height 430ms var(--spring-size),
+    width 455ms var(--spring-expand-x),
+    height 455ms var(--spring-expand-x),
     border-radius 330ms var(--ease-radius),
-    margin-left 430ms var(--spring-size),
-    transform 450ms var(--spring-jelly),
-    opacity 190ms var(--ease-fade);
+    margin-left 455ms var(--spring-expand-x),
+    transform 480ms var(--spring-jelly),
+    opacity 100ms ease-out;
 }
 
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-content,
@@ -558,6 +695,13 @@
 .isla-notch-cluster[data-state="connected_right"] .isla-bubble-content,
 .isla-notch-cluster[data-state="timer_running_right"] .isla-bubble-content {
   pointer-events: auto;
+  transition:
+    width 455ms var(--spring-expand-x),
+    height 455ms var(--spring-expand-x),
+    border-radius 330ms var(--ease-radius),
+    margin-left 455ms var(--spring-expand-x),
+    transform 480ms var(--spring-jelly),
+    opacity 170ms var(--ease-fade) 45ms;
 }
 
 .isla-notch-cluster[data-state="during_playback"] .isla-bubble-content:hover,
@@ -574,6 +718,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-hud-w);
   height: var(--notch-hud-h);
   padding: 0 24px;
@@ -581,7 +726,11 @@
   align-items: center;
   gap: 16px;
   cursor: default;
-  animation: islaPureFade 180ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+}
+
+.isla-notch-cluster:not(.is-blooming) .isla-hud-slider-card {
+  animation: islaHudCrossIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .isla-hud-bar-hit {
@@ -604,7 +753,7 @@
   height: 100%;
   border-radius: 3px;
   background: var(--isla-track-fill);
-  transition: width 90ms linear;
+  transition: width 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .isla-hud-pct {
@@ -628,6 +777,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-hud-w);
   height: var(--notch-hud-h);
   padding: 0 20px 0 24px;
@@ -635,7 +785,11 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaPureFade 180ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+}
+
+.isla-notch-cluster:not(.is-blooming) .isla-hud-silent-card {
+  animation: islaHudCrossIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .isla-hud-silent-left {
@@ -708,13 +862,14 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-copy-w);
   height: var(--notch-copy-h);
   padding: 0 17px 0 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  animation: islaDelayedFade 220ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-hud-copy-left {
@@ -769,6 +924,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-launcher-w);
   height: var(--notch-launcher-h);
   padding: 0 18px;
@@ -777,7 +933,7 @@
   justify-content: space-between;
   gap: 6px;
   cursor: default;
-  animation: islaDelayedFade 220ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-app-tile {
@@ -830,7 +986,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 11px 0 6px;
-  animation: islaPureFade 200ms var(--ease-fade);
+  transform-origin: center center;
+  animation: islaCompactJellyIn 250ms cubic-bezier(0.20, 0.92, 0.30, 1.04) both;
 }
 
 .isla-compact-row.is-connect {
@@ -932,7 +1089,8 @@
   align-items: center;
   justify-content: flex-end;
   padding: 0 12px;
-  animation: islaPureFade 190ms var(--ease-fade);
+  transform-origin: center center;
+  animation: islaCompactJellyIn 250ms cubic-bezier(0.20, 0.92, 0.30, 1.04) both;
 }
 
 .isla-privacy-dots {
@@ -978,13 +1136,14 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-privacy-alert-w);
   height: var(--notch-privacy-alert-h);
   padding: 0 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  animation: islaDelayedFade 240ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-privacy-alert-left {
@@ -1022,6 +1181,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-playdeck-w);
   height: var(--notch-playdeck-h);
   padding: 16px 22px 11px;
@@ -1029,7 +1189,7 @@
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaDelayedFade 240ms var(--ease-fade);
+  animation: islaCardJellyIn 330ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-playdeck-top {
@@ -1216,13 +1376,14 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-connected-w);
   height: var(--notch-connected-h);
   padding: 0 15px 0 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  animation: islaDelayedFade 240ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-connected-left {
@@ -1312,6 +1473,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-call-w);
   height: var(--notch-call-h);
   padding: 22px 24px 22px 24px;
@@ -1319,7 +1481,7 @@
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaCallReveal 390ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: islaCardJellyIn 330ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 @keyframes islaCallReveal {
@@ -1483,6 +1645,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-timer-setup-w);
   height: var(--notch-timer-setup-h);
   padding: 14px 20px 18px;
@@ -1490,7 +1653,7 @@
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaDelayedFade 220ms var(--ease-fade);
+  animation: islaCardJellyIn 330ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-dial-viewport {
@@ -1630,6 +1793,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-timer-run-w);
   height: var(--notch-timer-run-h);
   padding: 0 22px 0 14px;
@@ -1637,7 +1801,7 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaPureFade 190ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-timer-run-actions {
@@ -1693,6 +1857,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-wifi-w);
   height: 100%;
   padding: 18px 18px 16px;
@@ -1700,7 +1865,7 @@
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaDelayedFade 220ms var(--ease-fade);
+  animation: islaCardJellyIn 330ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-net-top {
@@ -1811,6 +1976,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-hud-w);
   height: var(--notch-hud-h);
   padding: 0 32px;
@@ -1818,7 +1984,11 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaPureFade 160ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+}
+
+.isla-notch-cluster:not(.is-blooming) .isla-hud-arrows-card {
+  animation: islaHudCrossIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .isla-arrow-slot {
@@ -1850,6 +2020,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-battery-w);
   height: var(--notch-battery-h);
   padding: 0 18px 0 24px;
@@ -1857,7 +2028,7 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaPureFade 190ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 /* ============================================================================
@@ -1886,6 +2057,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: top center;
   width: var(--notch-mode-w);
   height: var(--notch-mode-h);
   padding: 0 22px 0 14px;
@@ -1893,7 +2065,7 @@
   align-items: center;
   gap: 14px;
   cursor: default;
-  animation: islaDelayedFade 240ms var(--ease-fade);
+  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
 }
 
 .isla-mode-orb {
@@ -2186,6 +2358,102 @@
 .isla-battery-ring.is-large .isla-battery-svg-text {
   font-size: 13px;
   font-weight: 500;
+}
+
+/* Departing content dissolves smoothly without interrupting absolute transform centering */
+.isla-notch-cluster.is-content-exiting .isla-pill-content > *,
+.isla-notch-cluster.is-content-exiting .isla-left-bubble-content > *,
+.isla-notch-cluster.is-content-exiting .isla-bubble-content > * {
+  pointer-events: none !important;
+  animation: islaContentJellyOut 115ms cubic-bezier(0.36, 0, 0.85, 0.35) forwards !important;
+}
+
+@keyframes islaJellyExpandImpulse {
+  0% { transform: translateY(0) scaleX(1) scaleY(1); }
+  24% { transform: translateY(1.5px) scaleX(1.022) scaleY(1.03); }
+  58% { transform: translateY(-0.45px) scaleX(0.992) scaleY(0.987); }
+  100% { transform: translateY(0) scaleX(1) scaleY(1); }
+}
+
+@keyframes islaJellyCollapseCushion {
+  0% { transform: translateY(0) scaleX(1) scaleY(1); }
+  34% { transform: translateY(-1.1px) scaleX(1.042) scaleY(0.932); }
+  68% { transform: translateY(0.4px) scaleX(0.988) scaleY(1.018); }
+  100% { transform: translateY(0) scaleX(1) scaleY(1); }
+}
+
+@keyframes islaJellyWingImpulse {
+  0% { transform: translateY(0) scaleX(1) scaleY(1); }
+  28% { transform: translateY(-0.7px) scaleX(1.034) scaleY(0.955); }
+  64% { transform: translateY(0.25px) scaleX(0.992) scaleY(1.012); }
+  100% { transform: translateY(0) scaleX(1) scaleY(1); }
+}
+
+@keyframes islaCardJellyIn {
+  0%, 16% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-6px) scale(0.89);
+    filter: blur(3.5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes islaHudJellyIn {
+  0%, 14% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-4px) scale(0.91);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes islaHudCrossIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.96);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes islaCompactJellyIn {
+  0%, 12% {
+    opacity: 0;
+    transform: scaleX(0.87) scaleY(0.9);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes islaContentJellyOut {
+  0% {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    scale: 0.9;
+    translate: 0 -4px;
+    filter: blur(3px);
+  }
 }
 
 @keyframes islaPureFade { from { opacity: 0; } to { opacity: 1; } }

@@ -346,7 +346,7 @@ export function CalendarApp() {
           <Switch>
             {/* ================= DAY VIEW (Image 4) ================= */}
             <Match when={view() === "day"}>
-              {() => {
+              {(_) => {
                 const iso = () => formatIso(cursorDate());
                 const isTd = () => iso() === todayKey();
                 const dayLabel = () =>
@@ -549,7 +549,7 @@ export function CalendarApp() {
                           <For each={days()}>
                             {(day) => (
                               <Show when={day > 0} fallback={<span />}>
-                                {() => {
+                                {(_) => {
                                   const iso = () =>
                                     `${yr()}-${String(monthIdx + 1).padStart(2, "0")}-${String(
                                       day

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -245,7 +245,10 @@ export function NotchShell() {
 
   const [absorbingSide, setAbsorbingSide] = createSignal(false);
   const [collapsingStage1, setCollapsingStage1] = createSignal(false);
+  const [collapsingRebound, setCollapsingRebound] = createSignal(false);
   const [stretchingWings, setStretchingWings] = createSignal(false);
+  const [renderedState, setRenderedState] = createSignal<NotchVisualState>("normal");
+  const [contentExiting, setContentExiting] = createSignal(false);
   const [lastRightBubbleKind, setLastRightBubbleKind] = createSignal<"timer" | "bluetooth">("bluetooth");
   const [hovered, setHovered] = createSignal(false);
   const [useGoo, setUseGoo] = createSignal(false);
@@ -265,6 +268,8 @@ export function NotchShell() {
   let absorbTimer: number | undefined;
   let collapseTimer1: number | undefined;
   let collapseTimer2: number | undefined;
+  let reboundTimer: number | undefined;
+  let contentSwapTimer: number | undefined;
   let gooOffTimer: number | undefined;
   let artFlipTimer: number | undefined;
   let artFlipSeq = 0;
@@ -363,6 +368,45 @@ export function NotchShell() {
     );
   }
 
+  function isSameSizeStandardHudState(s: NotchVisualState): boolean {
+    return (
+      s === "hud_volume" ||
+      s === "hud_brightness" ||
+      s === "hud_silent" ||
+      s === "hud_capslock" ||
+      s === "hud_language" ||
+      s === "hud_arrows"
+    );
+  }
+
+  function canRenderContentState(s: NotchVisualState): boolean {
+    if ((s === "call" || s === "call_with_bt" || s === "call_card" || s === "call_left") && !meeting()) {
+      return false;
+    }
+    if (
+      (s === "playing" ||
+        s === "playing_with_call" ||
+        s === "during_playback" ||
+        s === "during_playback_with_call") &&
+      !media()
+    ) {
+      return false;
+    }
+    if ((s === "connect" || s === "connected" || s === "connected_right") && !bluetooth()) {
+      return false;
+    }
+    if (
+      (s === "timer_compact" || s === "timer_running" || s === "timer_running_right") &&
+      !timerActive()
+    ) {
+      return false;
+    }
+    if ((s === "privacy" || s === "privacy_alert") && !hasAnyPrivacy()) {
+      return false;
+    }
+    return true;
+  }
+
   function hasAdjacentSideBubble(state: NotchVisualState): boolean {
     return (
       state === "during_playback" ||
@@ -397,19 +441,21 @@ export function NotchShell() {
     window.clearTimeout(absorbTimer);
     window.clearTimeout(collapseTimer1);
     window.clearTimeout(collapseTimer2);
+    window.clearTimeout(reboundTimer);
     setSquishing(false);
     setBlooming(false);
     setAbsorbingSide(false);
     setCollapsingStage1(false);
+    setCollapsingRebound(false);
     setStretchingWings(false);
   }
 
   /**
    * 3-Beat Apple Dynamic Island transition when an outer/adjacent live task turns off
    * while ≥1 other task remains active (e.g., Call ends while Music is playing):
-   * - Beat 1 (180ms): Outer circular bubble sucks into the main island pill (Jelly Goo active).
-   * - Beat 2 (205ms): Entire island retracts cleanly into the base `normal` pill.
-   * - Beat 3 (360ms): Island springs smoothly back out to reveal the remaining task(s) in full.
+   * - Beat 1 (155ms): Outer circular bubble sucks into the main island pill (Jelly Goo active).
+   * - Beat 2 (148ms): Entire island retracts smoothly into the base `normal` pill (pass-through).
+   * - Beat 3 (445ms): Island springs smoothly back out to reveal the remaining task(s) in full.
    */
   function triggerTaskDropRetractRebloom(hadSideBubble: boolean) {
     clearMotionTimers();
@@ -424,9 +470,9 @@ export function NotchShell() {
           setStretchingWings(true);
           collapseTimer2 = window.setTimeout(() => {
             setStretchingWings(false);
-          }, 360);
-        }, 205);
-      }, 180);
+          }, 445);
+        }, 148);
+      }, 155);
     } else {
       setCollapsingStage1(true);
       collapseTimer1 = window.setTimeout(() => {
@@ -434,16 +480,17 @@ export function NotchShell() {
         setStretchingWings(true);
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
-        }, 360);
-      }, 205);
+        }, 445);
+      }, 148);
     }
   }
 
   /**
    * Collapses any expanded card:
    * - Side-bubble cards (`connected_right`, `call_left`, `timer_running_right`) shrink straight back
-   *   into their respective side circle when still active!
-   * - All other cards shrink into `Normal` pill first (205ms), then stretch wings/bubbles out (355ms).
+   *   into their respective side circle with cushion rebound when still active!
+   * - Other cards either rebound directly to `normal` (470ms) or pass through `normal` (148ms)
+   *   before springing wings/bubbles out (445ms).
    */
   function collapseExpanded() {
     const current = expandedTarget();
@@ -453,16 +500,22 @@ export function NotchShell() {
 
     if (current === "connected_right" && (media() || meeting()) && bluetooth()?.connected) {
       setExpandedTarget("none");
+      setCollapsingRebound(true);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 470);
       return;
     }
 
     if (current === "timer_running_right" && (media() || meeting()) && timerActive()) {
       setExpandedTarget("none");
+      setCollapsingRebound(true);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 470);
       return;
     }
 
     if (current === "call_left" && media() && meeting()) {
       setExpandedTarget("none");
+      setCollapsingRebound(true);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 470);
       return;
     }
 
@@ -474,14 +527,20 @@ export function NotchShell() {
     setExpandedTarget("none");
 
     if (targetAfter !== "normal") {
+      if (hasAdjacentSideBubble(targetAfter)) {
+        setUseGoo(true);
+      }
       setCollapsingStage1(true);
       collapseTimer1 = window.setTimeout(() => {
         setCollapsingStage1(false);
         setStretchingWings(true);
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
-        }, 355);
-      }, 205);
+        }, 445);
+      }, 148);
+    } else {
+      setCollapsingRebound(true);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 470);
     }
   }
 
@@ -489,11 +548,10 @@ export function NotchShell() {
    * Unified Dynamic Island transition engine:
    * 1. Volume <-> Brightness <-> SilentMode share identical 356x74 geometry -> cross-switch in place!
    * 2. Expanding directly from a side circular bubble (`call_left`, `connected_right`,
-   *    `timer_running_right`) blooms straight out of that bubble!
-   * 3. Switching between ANY different expanded modes (e.g. `timer_setup` -> `timer_running`,
-   *    `launcher` -> `timer_setup`) OR expanding the Main Island when an adjacent circular bubble
-   *    is present -> pulls back / absorbs the side bubble into the original Normal pill FIRST
-   *    (165ms), then smoothly blooms into the target banner!
+   *    `timer_running_right`) blooms straight out of that bubble with liquid goo & inertia!
+   * 3. Switching between ANY different expanded modes OR expanding the Main Island when an adjacent
+   *    circular bubble is present -> pulls back / absorbs the side bubble into the Normal pill FIRST
+   *    (148ms pass-through), then smoothly springs out into the target banner (530ms)!
    */
   function openExpanded(target: ExpandedOverlay, autoDismissMs?: number) {
     window.clearTimeout(hudDismissTimer);
@@ -524,7 +582,7 @@ export function NotchShell() {
     clearMotionTimers();
 
     if (needsAbsorbToPill) {
-      // Keep Jelly Goo briefly enabled while the side bubble gets sucked into the center pill!
+      // Keep Jelly Goo enabled while the side bubble gets sucked into the center pill!
       if (hasAdjacentSideBubble(curCompact)) {
         setUseGoo(true);
       }
@@ -533,18 +591,23 @@ export function NotchShell() {
       collapseTimer1 = window.setTimeout(() => {
         setCollapsingStage1(false);
         setBlooming(true);
-        bloomTimer = window.setTimeout(() => setBlooming(false), 380);
-      }, 170);
+        bloomTimer = window.setTimeout(() => setBlooming(false), 530);
+      }, 148);
 
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
-        }, autoDismissMs + 170);
+        }, autoDismissMs + 148);
       }
       return;
     }
 
+    if (isDirectSideBloom) {
+      setUseGoo(true);
+    }
     setExpandedTarget(target);
+    setBlooming(true);
+    bloomTimer = window.setTimeout(() => setBlooming(false), 530);
     if (autoDismissMs) {
       hudDismissTimer = window.setTimeout(() => {
         if (expandedTarget() === target) collapseExpanded();
@@ -581,13 +644,13 @@ export function NotchShell() {
       collapseTimer1 = window.setTimeout(() => {
         setCollapsingStage1(false);
         setBlooming(true);
-        bloomTimer = window.setTimeout(() => setBlooming(false), 390);
-      }, 165);
+        bloomTimer = window.setTimeout(() => setBlooming(false), 530);
+      }, 148);
 
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
-        }, autoDismissMs + 165);
+        }, autoDismissMs + 148);
       }
       return;
     }
@@ -598,13 +661,13 @@ export function NotchShell() {
     squishTimer = window.setTimeout(() => {
       setSquishing(false);
       setBlooming(true);
-      bloomTimer = window.setTimeout(() => setBlooming(false), 400);
-    }, 125);
+      bloomTimer = window.setTimeout(() => setBlooming(false), 530);
+    }, 92);
 
     if (autoDismissMs) {
       hudDismissTimer = window.setTimeout(() => {
         if (expandedTarget() === target) collapseExpanded();
-      }, autoDismissMs + 125);
+      }, autoDismissMs + 92);
     }
   }
 
@@ -651,6 +714,40 @@ export function NotchShell() {
     }
   });
 
+  // Dissolve departing foreground content briefly instead of hard-unmounting on frame 0
+  createEffect(() => {
+    const next = visualState();
+    const cur = untrack(renderedState);
+    const exiting = untrack(contentExiting);
+
+    if (next === cur) {
+      window.clearTimeout(contentSwapTimer);
+      setContentExiting(false);
+      return;
+    }
+
+    if (
+      cur === "normal" ||
+      cur === "squish" ||
+      !canRenderContentState(cur) ||
+      (isSameSizeStandardHudState(cur) && isSameSizeStandardHudState(next))
+    ) {
+      window.clearTimeout(contentSwapTimer);
+      setContentExiting(false);
+      setRenderedState(next);
+      return;
+    }
+
+    if (!exiting || next === "squish") {
+      window.clearTimeout(contentSwapTimer);
+      setContentExiting(true);
+      contentSwapTimer = window.setTimeout(() => {
+        setContentExiting(false);
+        setRenderedState(visualState());
+      }, next === "squish" ? 84 : 112);
+    }
+  });
+
   createEffect(() => {
     const state = visualState();
     window.clearTimeout(gooOffTimer);
@@ -666,11 +763,11 @@ export function NotchShell() {
     ) {
       setUseGoo(true);
     } else if (useGoo()) {
-      gooOffTimer = window.setTimeout(() => setUseGoo(false), 520);
+      gooOffTimer = window.setTimeout(() => setUseGoo(false), 580);
     }
   });
 
-  function syncBoundsForDuration(durationMs = 660) {
+  function syncBoundsForDuration(durationMs = 860) {
     if (!IS_TAURI) return;
     window.cancelAnimationFrame(boundsRafId);
     const start = performance.now();
@@ -696,7 +793,7 @@ export function NotchShell() {
     visualState();
     absorbingSide();
     hovered();
-    syncBoundsForDuration(660);
+    syncBoundsForDuration(860);
   });
 
   function triggerArtFlip(dir: "next" | "prev") {
@@ -1048,6 +1145,7 @@ export function NotchShell() {
       window.clearTimeout(overlayHideTimer);
       window.clearTimeout(dialBlurTimer);
       clearMotionTimers();
+      window.clearTimeout(contentSwapTimer);
       window.clearTimeout(gooOffTimer);
       window.clearTimeout(artFlipTimer);
       window.cancelAnimationFrame(boundsRafId);
@@ -1465,11 +1563,11 @@ export function NotchShell() {
             height="200%"
             color-interpolation-filters="sRGB"
           >
-            <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur" />
+            <feGaussianBlur in="SourceGraphic" stdDeviation="6.4" result="blur" />
             <feColorMatrix
               in="blur"
               type="matrix"
-              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 21 -9"
+              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -11.6"
               result="goo"
             />
             <feComposite in="SourceGraphic" in2="goo" operator="atop" />
@@ -1490,7 +1588,9 @@ export function NotchShell() {
           blooming() ? "is-blooming" : "",
           absorbingSide() ? "is-absorbing-side" : "",
           collapsingStage1() ? "is-collapsing-stage1" : "",
+          collapsingRebound() ? "is-collapsing-rebound" : "",
           stretchingWings() ? "is-stretching-wings" : "",
+          contentExiting() ? "is-content-exiting" : "",
           overlayHiding() ? "is-overlay-hiding" : "",
         ]
           .filter(Boolean)
@@ -1516,7 +1616,7 @@ export function NotchShell() {
             onClick={handleLeftBubbleClick}
           >
             <Show
-              when={visualState() === "call_left" && meeting()}
+              when={renderedState() === "call_left" && meeting()}
               fallback={<CallPhoneIcon size={17} color="#30D158" />}
             >
               {(mt) => renderCallCard(mt())}
@@ -1531,14 +1631,14 @@ export function NotchShell() {
             onClick={handlePillClick}
           >
             {/* Compact Privacy-Only Pill */}
-            <Show when={visualState() === "privacy"}>
+            <Show when={renderedState() === "privacy"}>
               <div class="isla-privacy-only-row">
                 <PrivacyDots privacy={privacy()} />
               </div>
             </Show>
 
             {/* Privacy Alert Popup */}
-            <Show when={visualState() === "privacy_alert"}>
+            <Show when={renderedState() === "privacy_alert"}>
               <div class="isla-privacy-alert">
                 <div class="isla-privacy-alert-left">
                   <div class="isla-privacy-alert-icons">
@@ -1566,7 +1666,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Brightness Slider HUD */}
-            <Show when={visualState() === "hud_brightness"}>
+            <Show when={renderedState() === "hud_brightness"}>
               <div class="isla-hud-slider-card" onClick={(e) => e.stopPropagation()}>
                 <BrightnessSunIcon />
                 <div class="isla-hud-bar-hit" onClick={handleBrightnessSliderClick}>
@@ -1579,7 +1679,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Volume Slider HUD */}
-            <Show when={visualState() === "hud_volume"}>
+            <Show when={renderedState() === "hud_volume"}>
               <div class="isla-hud-slider-card" onClick={(e) => e.stopPropagation()}>
                 <VolumeSpeakerIcon level={volumePct()} />
                 <div class="isla-hud-bar-hit" onClick={handleVolumeSliderClick}>
@@ -1592,7 +1692,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 SilentMode ON / OFF HUD */}
-            <Show when={visualState() === "hud_silent"}>
+            <Show when={renderedState() === "hud_silent"}>
               <div class="isla-hud-silent-card" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-hud-silent-left">
                   <SilentBellIcon muted={isMuted()} />
@@ -1608,7 +1708,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 CapLock ON / OFF HUD */}
-            <Show when={visualState() === "hud_capslock"}>
+            <Show when={renderedState() === "hud_capslock"}>
               <div class="isla-hud-silent-card" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-hud-silent-left">
                   <span class="isla-capslock-glyph">{capsLockOn() ? "A" : "a"}</span>
@@ -1632,7 +1732,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Input Language Switch HUD */}
-            <Show when={visualState() === "hud_language"}>
+            <Show when={renderedState() === "hud_language"}>
               <div class="isla-hud-silent-card" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-hud-silent-left">
                   <span class="isla-lang-glyph">{langCode()}</span>
@@ -1655,7 +1755,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Arrow Keys & Win+Arrow Window Snap Position HUD */}
-            <Show when={visualState() === "hud_arrows"}>
+            <Show when={renderedState() === "hud_arrows"}>
               <Show
                 when={arrowWinSnap()}
                 fallback={
@@ -1675,7 +1775,7 @@ export function NotchShell() {
                   </div>
                 }
               >
-                {() => {
+                {(_) => {
                   const zone = () => arrowSnapZone();
                   const leftZone = () =>
                     zone() === "top_left" || zone() === "bottom_left" ? zone() : "left_half";
@@ -1718,7 +1818,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Clipboard Copy Toast (Real text with ellipsis, or italic Image/File!) */}
-            <Show when={visualState() === "hud_copy"}>
+            <Show when={renderedState() === "hud_copy"}>
               <div class="isla-hud-copy-card">
                 <div class="isla-hud-copy-left">
                   <ClipboardLayersIcon />
@@ -1736,7 +1836,7 @@ export function NotchShell() {
             </Show>
 
             {/* macOS Mini-App Quick Launcher (Right-Click on Notch — 1:1 Live Squircle Icons) */}
-            <Show when={visualState() === "launcher"}>
+            <Show when={renderedState() === "launcher"}>
               <div class="isla-launcher-card" onClick={(e) => e.stopPropagation()}>
                 <button
                   class="isla-app-tile"
@@ -1769,7 +1869,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Airplane Mode Card (Windows Airplane Mode ON/OFF) */}
-            <Show when={visualState() === "hud_airplane"}>
+            <Show when={renderedState() === "hud_airplane"}>
               <div class="isla-net-card" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-net-top">
                   <AirplaneIcon />
@@ -1796,7 +1896,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Wi-Fi / Network Status Card (Adapted for Windows PC/Laptop) */}
-            <Show when={visualState() === "hud_wifi"}>
+            <Show when={renderedState() === "hud_wifi"}>
               <div class="isla-net-card" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-net-top">
                   <NetworkSignalIcon connected={network().connected} />
@@ -1832,7 +1932,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Apple "hello"-style Handwritten "Welcome to iSla" Startup / Unlock / Lock Bloom Pill */}
-            <Show when={visualState() === "hud_welcome"}>
+            <Show when={renderedState() === "hud_welcome"}>
               <div class="isla-welcome-hud" onClick={() => collapseExpanded()}>
                 <AppleWelcomeIslaEffect
                   speed={welcomeReason() === "lock" ? 0.75 : 0.9}
@@ -1842,21 +1942,21 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Full Screen Mode & Gaming Mode Pill (pop up then smoothly retract & hide) */}
-            <Show when={visualState() === "hud_fullscreen" || visualState() === "hud_gaming"}>
+            <Show when={renderedState() === "hud_fullscreen" || renderedState() === "hud_gaming"}>
               <div class="isla-mode-hud">
                 <ModeOrbIcon />
                 <span class="isla-mode-label">
-                  {visualState() === "hud_gaming" ? "Gaming Mode" : "Full Screen Mode"}
+                  {renderedState() === "hud_gaming" ? "Gaming Mode" : "Full Screen Mode"}
                 </span>
               </div>
             </Show>
 
             {/* 1:1 Battery Charging & Low Battery HUD (`hud_charging`, `hud_low_battery`) */}
             <Show
-              when={visualState() === "hud_charging" || visualState() === "hud_low_battery"}
+              when={renderedState() === "hud_charging" || renderedState() === "hud_low_battery"}
             >
-              {() => {
-                const isCharging = () => visualState() === "hud_charging";
+              {(_) => {
+                const isCharging = () => renderedState() === "hud_charging";
                 return (
                   <div class="isla-battery-hud" onClick={() => collapseExpanded()}>
                     <div class="isla-battery-hud-left">
@@ -1889,7 +1989,7 @@ export function NotchShell() {
             </Show>
 
             {/* Compact Timer on Main Island (when NO media/call is active) */}
-            <Show when={visualState() === "timer_compact" && timerActive()}>
+            <Show when={renderedState() === "timer_compact" && timerActive()}>
               <div class="isla-compact-row">
                 <TimerDialIcon size={20} />
                 <div class="isla-compact-right">
@@ -1902,7 +2002,7 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Set Timer Dial Picker (Apple Horizontal Directional Blur + Numeric Blur Morph) */}
-            <Show when={visualState() === "timer_setup"}>
+            <Show when={renderedState() === "timer_setup"}>
               <div class="isla-timer-setup" onClick={(e) => e.stopPropagation()}>
                 <div
                   class="isla-dial-viewport"
@@ -1955,13 +2055,13 @@ export function NotchShell() {
             </Show>
 
             {/* 1:1 Center-Origin Active Running Timer Card */}
-            <Show when={visualState() === "timer_running" && timerActive()}>
+            <Show when={renderedState() === "timer_running" && timerActive()}>
               {renderTimerRunningCard()}
             </Show>
 
             {/* Compact Meeting on Main Island (when NO media is playing) */}
-            <Show when={(visualState() === "call" || visualState() === "call_with_bt") && meeting()}>
-              {() => (
+            <Show when={(renderedState() === "call" || renderedState() === "call_with_bt") && meeting()}>
+              {(_) => (
                 <div class="isla-compact-row">
                   <div class="isla-call-compact-left">
                     <CallPhoneIcon size={15} color="#30D158" />
@@ -1969,7 +2069,7 @@ export function NotchShell() {
                   </div>
                   <div class="isla-compact-right">
                     <PrivacyDots privacy={privacy()} />
-                    <Show when={visualState() === "call"}>
+                    <Show when={renderedState() === "call"}>
                       <AudioWaveform playing={!meeting()?.mic_muted} compact tone="call" />
                     </Show>
                   </div>
@@ -1978,13 +2078,13 @@ export function NotchShell() {
             </Show>
 
             {/* Center-Origin 1:1 Call Card (when NO media is playing) */}
-            <Show when={visualState() === "call_card" && meeting()}>
+            <Show when={renderedState() === "call_card" && meeting()}>
               {(mt) => renderCallCard(mt())}
             </Show>
 
             {/* Compact Media: Playing & Playing-with-Left-Call-Bubble */}
             <Show
-              when={(visualState() === "playing" || visualState() === "playing_with_call") && media()}
+              when={(renderedState() === "playing" || renderedState() === "playing_with_call") && media()}
             >
               {(m) => (
                 <div class="isla-compact-row">
@@ -2006,8 +2106,8 @@ export function NotchShell() {
             {/* Compact Dual/Triple Mode Center Pill: During Playback (+ optional Left Call Bubble) */}
             <Show
               when={
-                (visualState() === "during_playback" ||
-                  visualState() === "during_playback_with_call") &&
+                (renderedState() === "during_playback" ||
+                  renderedState() === "during_playback_with_call") &&
                 media()
               }
             >
@@ -2028,7 +2128,7 @@ export function NotchShell() {
             </Show>
 
             {/* Compact Bluetooth: Connect */}
-            <Show when={visualState() === "connect" && bluetooth()}>
+            <Show when={renderedState() === "connect" && bluetooth()}>
               {(bt) => (
                 <div class="isla-compact-row is-connect">
                   <EarbudsIcon size={21} />
@@ -2041,7 +2141,7 @@ export function NotchShell() {
             </Show>
 
             {/* Expanded Media Card: Playdeck */}
-            <Show when={visualState() === "playdeck"}>
+            <Show when={renderedState() === "playdeck"}>
               <div class="isla-playdeck" onClick={(e) => e.stopPropagation()}>
                 <div class="isla-playdeck-top">
                   <div class="isla-art-flip-stage is-playdeck">
@@ -2144,7 +2244,7 @@ export function NotchShell() {
             </Show>
 
             {/* Center-Origin Bluetooth Connected */}
-            <Show when={visualState() === "connected" && bluetooth()}>
+            <Show when={renderedState() === "connected" && bluetooth()}>
               {(bt) => (
                 <div class="isla-connected">
                   <div class="isla-connected-left">
@@ -2173,10 +2273,10 @@ export function NotchShell() {
             onClick={handleBubbleClick}
           >
             <Show
-              when={visualState() === "timer_running_right" && timerActive()}
+              when={renderedState() === "timer_running_right" && timerActive()}
               fallback={
                 <Show
-                  when={visualState() === "connected_right" && bluetooth()}
+                  when={renderedState() === "connected_right" && bluetooth()}
                   fallback={
                     <Show
                       when={(rightBubbleKind() ?? lastRightBubbleKind()) === "timer"}
