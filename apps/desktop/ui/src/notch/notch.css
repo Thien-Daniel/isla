@@ -726,11 +726,11 @@
   align-items: center;
   gap: 16px;
   cursor: default;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
-.isla-notch-cluster:not(.is-blooming) .isla-hud-slider-card {
-  animation: islaHudCrossIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.isla-notch-cluster.is-hud-cross .isla-hud-slider-card {
+  animation: islaHudCrossIn 150ms cubic-bezier(0.22, 1, 0.36, 1) 0ms both;
 }
 
 .isla-hud-bar-hit {
@@ -785,11 +785,15 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
-.isla-notch-cluster:not(.is-blooming) .isla-hud-silent-card {
-  animation: islaHudCrossIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.isla-notch-cluster.is-hud-cross .isla-hud-silent-card {
+  animation: islaHudCrossIn 150ms cubic-bezier(0.22, 1, 0.36, 1) 0ms both;
+}
+
+.isla-notch-cluster.is-hud-cross .isla-hud-silent-btn {
+  animation: none;
 }
 
 .isla-hud-silent-left {
@@ -869,7 +873,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
 .isla-hud-copy-left {
@@ -933,7 +937,7 @@
   justify-content: space-between;
   gap: 6px;
   cursor: default;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
 .isla-app-tile {
@@ -987,7 +991,7 @@
   justify-content: space-between;
   padding: 0 11px 0 6px;
   transform-origin: center center;
-  animation: islaCompactJellyIn 250ms cubic-bezier(0.20, 0.92, 0.30, 1.04) both;
+  animation: islaCompactJellyIn 205ms cubic-bezier(0.22, 1, 0.36, 1) 105ms both;
 }
 
 .isla-compact-row.is-connect {
@@ -1090,7 +1094,7 @@
   justify-content: flex-end;
   padding: 0 12px;
   transform-origin: center center;
-  animation: islaCompactJellyIn 250ms cubic-bezier(0.20, 0.92, 0.30, 1.04) both;
+  animation: islaCompactJellyIn 205ms cubic-bezier(0.22, 1, 0.36, 1) 105ms both;
 }
 
 .isla-privacy-dots {
@@ -1143,7 +1147,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
 .isla-privacy-alert-left {
@@ -1189,7 +1193,7 @@
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaCardJellyIn 330ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaCardJellyIn 230ms cubic-bezier(0.22, 1, 0.36, 1) 175ms both;
 }
 
 .isla-playdeck-top {
@@ -1383,7 +1387,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
 .isla-connected-left {
@@ -1481,7 +1485,7 @@
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaCardJellyIn 330ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaCardJellyIn 230ms cubic-bezier(0.22, 1, 0.36, 1) 175ms both;
 }
 
 @keyframes islaCallReveal {
@@ -1653,7 +1657,7 @@
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaCardJellyIn 330ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaCardJellyIn 230ms cubic-bezier(0.22, 1, 0.36, 1) 175ms both;
 }
 
 .isla-dial-viewport {
@@ -1690,7 +1694,7 @@
 
 .isla-dial-tick-col {
   position: relative;
-  width: 12px;
+  width: var(--dial-step, 7.6px);
   height: 68px;
   flex-shrink: 0;
   display: flex;
@@ -1707,18 +1711,47 @@
   line-height: 1;
   color: #ff9f0a;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   pointer-events: none;
+  transition: opacity 190ms ease, transform 230ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.isla-dial-num.is-five-only {
+  opacity: 0;
+  transform: translateY(5px) scale(0.74);
+}
+
+.isla-dial-track.is-expanded .isla-dial-num.is-five-only {
+  opacity: 1;
+  transform: translateY(0) scale(1);
 }
 
 .isla-dial-bar {
-  width: 4.5px;
-  height: 27px;
+  width: 3.1px;
+  height: 25px;
   border-radius: 3px;
   background: rgba(255, 159, 10, 0.32);
-  transition: background 90ms ease;
+  transition:
+    width 210ms ease,
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 90ms ease;
 }
 
-.isla-dial-bar.is-major {
+.isla-dial-track.is-expanded .isla-dial-bar {
+  width: 4.5px;
+  height: 27px;
+}
+
+.isla-dial-bar.is-five {
+  height: 29px;
+}
+
+.isla-dial-track.is-expanded .isla-dial-bar.is-five {
+  height: 36px;
+}
+
+.isla-dial-bar.is-major,
+.isla-dial-track.is-expanded .isla-dial-bar.is-major {
   height: 36px;
 }
 
@@ -1801,7 +1834,7 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
 .isla-timer-run-actions {
@@ -1865,7 +1898,7 @@
   flex-direction: column;
   justify-content: space-between;
   cursor: default;
-  animation: islaCardJellyIn 330ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaCardJellyIn 230ms cubic-bezier(0.22, 1, 0.36, 1) 175ms both;
 }
 
 .isla-net-top {
@@ -1984,11 +2017,11 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
-.isla-notch-cluster:not(.is-blooming) .isla-hud-arrows-card {
-  animation: islaHudCrossIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.isla-notch-cluster.is-hud-cross .isla-hud-arrows-card {
+  animation: islaHudCrossIn 150ms cubic-bezier(0.22, 1, 0.36, 1) 0ms both;
 }
 
 .isla-arrow-slot {
@@ -2028,7 +2061,7 @@
   align-items: center;
   justify-content: space-between;
   cursor: default;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
 /* ============================================================================
@@ -2046,7 +2079,7 @@
   align-items: center;
   justify-content: center;
   cursor: default;
-  animation: islaWelcomeReveal 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: islaWelcomeReveal 260ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
 /* ============================================================================
@@ -2065,7 +2098,7 @@
   align-items: center;
   gap: 14px;
   cursor: default;
-  animation: islaHudJellyIn 265ms cubic-bezier(0.20, 0.92, 0.28, 1) both;
+  animation: islaHudJellyIn 215ms cubic-bezier(0.22, 1, 0.36, 1) 155ms both;
 }
 
 .isla-mode-orb {
@@ -2360,6 +2393,22 @@
   font-weight: 500;
 }
 
+/* Hold interactive buttons until the expanded jelly capsule settles (~100% geometry) */
+.isla-playdeck-controls,
+.isla-playdeck-icon-ring,
+.isla-call-actions,
+.isla-call-info-btn,
+.isla-timer-setup-bottom,
+.isla-net-actions {
+  animation: islaButtonsAfterExpand 220ms cubic-bezier(0.22, 1, 0.36, 1) 230ms both;
+}
+
+.isla-launcher-card .isla-app-tile,
+.isla-timer-run-actions,
+.isla-hud-silent-btn {
+  animation: islaButtonsAfterExpand 210ms cubic-bezier(0.22, 1, 0.36, 1) 205ms both;
+}
+
 /* Departing content dissolves smoothly without interrupting absolute transform centering */
 .isla-notch-cluster.is-content-exiting .isla-pill-content > *,
 .isla-notch-cluster.is-content-exiting .isla-left-bubble-content > *,
@@ -2390,9 +2439,9 @@
 }
 
 @keyframes islaCardJellyIn {
-  0%, 16% {
+  0% {
     opacity: 0;
-    transform: translateX(-50%) translateY(-6px) scale(0.89);
+    transform: translateX(-50%) translateY(-6px) scale(0.92);
     filter: blur(3.5px);
   }
   100% {
@@ -2403,9 +2452,9 @@
 }
 
 @keyframes islaHudJellyIn {
-  0%, 14% {
+  0% {
     opacity: 0;
-    transform: translateX(-50%) translateY(-4px) scale(0.91);
+    transform: translateX(-50%) translateY(-4px) scale(0.93);
     filter: blur(3px);
   }
   100% {
@@ -2429,14 +2478,29 @@
 }
 
 @keyframes islaCompactJellyIn {
-  0%, 12% {
+  0% {
     opacity: 0;
-    transform: scaleX(0.87) scaleY(0.9);
+    transform: scaleX(0.9) scaleY(0.92);
     filter: blur(2px);
   }
   100% {
     opacity: 1;
     transform: scaleX(1) scaleY(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes islaButtonsAfterExpand {
+  0% {
+    opacity: 0;
+    translate: 0 5px;
+    scale: 0.91;
+    filter: blur(2.5px);
+  }
+  100% {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
     filter: blur(0px);
   }
 }

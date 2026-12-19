@@ -334,6 +334,17 @@ pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapsh
     }
 }
 
+pub fn is_discord_starting_up() -> bool {
+    #[cfg(windows)]
+    {
+        windows_meeting::is_discord_in_startup_grace()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError> {
     #[cfg(windows)]
     {

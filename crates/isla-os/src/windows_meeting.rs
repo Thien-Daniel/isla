@@ -25,8 +25,9 @@ use windows::core::{Interface, PWSTR, VARIANT};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eCapture, eCommunications, eConsole, AudioSessionStateActive, IAudioSessionControl2,
-    IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    eCapture, eCommunications, eConsole, eRender, AudioSessionStateActive, EDataFlow,
+    IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+    DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -35,19 +36,22 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationSelectionItemPattern, TreeScope_Descendants,
-    UIA_ControlTypePropertyId, UIA_SelectionItemPatternId,
+    CUIAutomation, IUIAutomation, IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern,
+    TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_InvokePatternId,
+    UIA_SelectionItemPatternId,
 };
 
+const UIA_BUTTON_CONTROL_TYPE_I32: i32 = 50000;
 const UIA_TAB_CONTROL_TYPE_I32: i32 = 50018;
 const UIA_TAB_ITEM_CONTROL_TYPE_I32: i32 = 50019;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
-    VK_E, VK_H, VK_LWIN, VK_MENU, VK_O, VK_Q, VK_SHIFT, VK_V,
+    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_E,
+    VK_H, VK_LWIN, VK_MENU, VK_O, VK_Q, VK_RETURN, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SetForegroundWindow, ShowWindow, SW_RESTORE,
+    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
 
 use crate::{MeetingAction, MeetingSnapshot, OsBridgeError, PrivacyDotsSnapshot};
@@ -66,7 +70,30 @@ struct RememberedMeeting {
 
 static LAST_MEETING: Mutex<Option<RememberedMeeting>> = Mutex::new(None);
 
-const DISCORD_CONFIRM_DURATION: Duration = Duration::from_millis(3500);
+const DISCORD_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const DISCORD_DUAL_CONFIRM: Duration = Duration::from_millis(2600);
+const DISCORD_CAPTURE_ONLY_CONFIRM: Duration = Duration::from_millis(8000);
+
+const DISCORD_DISCONNECT_KEYWORDS: &[&str] = &[
+    "disconnect",
+    "ngắt kết nối",
+    "déconnexion",
+    "trennen",
+    "desconectar",
+];
+
+#[derive(Debug, Default)]
+struct DiscordLifecycleState {
+    hydrated: bool,
+    active_since: Option<Instant>,
+    warming_up: bool,
+}
+
+static DISCORD_LIFECYCLE: Mutex<DiscordLifecycleState> = Mutex::new(DiscordLifecycleState {
+    hydrated: false,
+    active_since: None,
+    warming_up: false,
+});
 
 #[derive(Debug, Default)]
 struct DiscordConfirmGate {
@@ -78,11 +105,16 @@ impl DiscordConfirmGate {
         self.pending = None;
     }
 
-    fn observe(&mut self, exe_name: &str, now: Instant) -> Option<Duration> {
+    fn observe(&mut self, exe_name: &str, has_render: bool, now: Instant) -> Option<Duration> {
+        let required = if has_render {
+            DISCORD_DUAL_CONFIRM
+        } else {
+            DISCORD_CAPTURE_ONLY_CONFIRM
+        };
         match &self.pending {
             Some((prev_exe, since)) if prev_exe == exe_name => {
                 let elapsed = now.saturating_duration_since(*since);
-                if elapsed >= DISCORD_CONFIRM_DURATION {
+                if elapsed >= required {
                     self.pending = None;
                     Some(elapsed)
                 } else {
@@ -98,6 +130,70 @@ impl DiscordConfirmGate {
 }
 
 static PENDING_DISCORD: Mutex<DiscordConfirmGate> = Mutex::new(DiscordConfirmGate { pending: None });
+
+fn is_discord_exe(exe_name: &str) -> bool {
+    matches!(
+        exe_name,
+        "discord.exe" | "discordptb.exe" | "discordcanary.exe"
+    )
+}
+
+fn update_discord_lifecycle(
+    windows: &[WindowCandidate],
+    capture_exes: &HashSet<String>,
+    render_exes: &HashSet<String>,
+) -> bool {
+    let discord_wins: Vec<&WindowCandidate> = windows
+        .iter()
+        .filter(|w| is_discord_exe(&w.exe_name))
+        .collect();
+    let has_updater_splash = discord_wins
+        .iter()
+        .any(|w| w.title.to_lowercase().contains("discord updater"));
+    let has_settled_win = discord_wins
+        .iter()
+        .any(|w| !is_discord_startup_title(&w.title));
+    let any_discord_present = !discord_wins.is_empty()
+        || capture_exes.iter().any(|e| is_discord_exe(e))
+        || render_exes.iter().any(|e| is_discord_exe(e));
+
+    let Ok(mut state) = DISCORD_LIFECYCLE.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+
+    if !state.hydrated {
+        state.hydrated = true;
+        if has_settled_win && !has_updater_splash {
+            // Already open before iSla launched: treat as already warmed up.
+            state.active_since = now.checked_sub(Duration::from_secs(30)).or(Some(now));
+        } else if any_discord_present {
+            state.active_since = Some(now);
+        }
+    } else if !any_discord_present {
+        state.active_since = None;
+        state.warming_up = false;
+        return false;
+    } else if has_updater_splash || state.active_since.is_none() {
+        state.active_since = Some(now);
+        state.warming_up = true;
+        return true;
+    }
+
+    let warming = has_updater_splash
+        || state
+            .active_since
+            .is_some_and(|t| now.saturating_duration_since(t) < DISCORD_STARTUP_GRACE);
+    state.warming_up = warming;
+    warming
+}
+
+pub(crate) fn is_discord_in_startup_grace() -> bool {
+    DISCORD_LIFECYCLE
+        .lock()
+        .map(|s| s.warming_up)
+        .unwrap_or(false)
+}
 
 fn is_discord_startup_title(raw: &str) -> bool {
     let lower = raw.trim().to_lowercase();
@@ -154,14 +250,13 @@ fn now_unix_secs() -> u64 {
 
 /// Polls active meetings across both desktop apps and web browsers (including background tabs!).
 pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapshot> {
-    let capture_exes = collect_active_capture_exes();
-    let has_discord_capture = capture_exes.iter().any(|exe| {
-        matches!(
-            exe.as_str(),
-            "discord.exe" | "discordptb.exe" | "discordcanary.exe"
-        )
-    });
-    if !has_discord_capture {
+    let capture_exes = collect_active_audio_exes(eCapture);
+    let render_exes = collect_active_audio_exes(eRender);
+    let windows = enumerate_visible_windows();
+    let discord_warming = update_discord_lifecycle(&windows, &capture_exes, &render_exes);
+
+    let has_discord_capture = capture_exes.iter().any(|exe| is_discord_exe(exe));
+    if !has_discord_capture || discord_warming {
         if let Ok(mut gate) = PENDING_DISCORD.lock() {
             gate.clear();
         }
@@ -169,10 +264,11 @@ pub fn poll_active_meeting(privacy: PrivacyDotsSnapshot) -> Option<MeetingSnapsh
 
     let mic_muted = read_capture_mic_muted();
     let camera_active = privacy.camera;
-    let windows = enumerate_visible_windows();
 
     // 1. Direct match against visible desktop apps + ALL browser foreground & background tabs
-    if let Some(m) = find_matching_meeting_window(&windows, &capture_exes, camera_active) {
+    if let Some(m) =
+        find_matching_meeting_window(&windows, &capture_exes, &render_exes, camera_active, discord_warming)
+    {
         let started_at_unix = update_remembered_meeting(
             &m.exe_name,
             &m.title,
@@ -277,7 +373,9 @@ fn update_remembered_meeting(
 fn find_matching_meeting_window(
     windows: &[WindowCandidate],
     capture_exes: &HashSet<String>,
+    render_exes: &HashSet<String>,
     camera_active: bool,
+    discord_warming: bool,
 ) -> Option<MatchedMeeting> {
     // Priority 1: Desktop Meeting Apps
     for w in windows {
@@ -302,8 +400,8 @@ fn find_matching_meeting_window(
             }
         }
 
-        if exe == "discord.exe" || exe == "discordptb.exe" || exe == "discordcanary.exe" {
-            // Require sustained audio capture & a non-splash window so Discord's startup device probe never pops a false call.
+        if is_discord_exe(exe) {
+            // Suppress Discord startup device probes & Voice Settings mic tests until a real call is confirmed.
             if is_capturing && !is_discord_startup_title(&w.title) {
                 let backdate_secs = if is_remembered_meeting(exe, "discord") {
                     if let Ok(mut gate) = PENDING_DISCORD.lock() {
@@ -311,13 +409,26 @@ fn find_matching_meeting_window(
                     }
                     0
                 } else {
+                    if discord_warming {
+                        if let Ok(mut gate) = PENDING_DISCORD.lock() {
+                            gate.clear();
+                        }
+                        continue;
+                    }
+                    let has_render = render_exes.contains(exe);
                     let confirmed = PENDING_DISCORD
                         .lock()
                         .ok()
-                        .and_then(|mut gate| gate.observe(exe, Instant::now()));
+                        .and_then(|mut gate| gate.observe(exe, has_render, Instant::now()));
                     let Some(elapsed) = confirmed else {
                         continue;
                     };
+                    if discord_window_rejects_voice_call_uia(w.hwnd) {
+                        if let Ok(mut gate) = PENDING_DISCORD.lock() {
+                            gate.clear();
+                        }
+                        continue;
+                    }
                     elapsed.as_secs()
                 };
                 return Some(MatchedMeeting {
@@ -845,7 +956,7 @@ fn browser_friendly_name(exe: &str) -> &'static str {
     }
 }
 
-fn collect_active_capture_exes() -> HashSet<String> {
+fn collect_active_audio_exes(flow: EDataFlow) -> HashSet<String> {
     let mut exes = HashSet::new();
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -854,7 +965,7 @@ fn collect_active_capture_exes() -> HashSet<String> {
         else {
             return exes;
         };
-        let Ok(collection) = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else {
+        let Ok(collection) = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else {
             return exes;
         };
         let count = collection.GetCount().unwrap_or(0);
@@ -899,6 +1010,51 @@ fn read_capture_mic_muted() -> bool {
         else {
             return false;
         };
+
+        // Match set_capture_mic_muted by checking active-session capture devices first.
+        if let Ok(collection) = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) {
+            let count = collection.GetCount().unwrap_or(0);
+            let mut active_count = 0u32;
+            let mut all_muted = true;
+            for i in 0..count {
+                let Ok(device) = collection.Item(i) else {
+                    continue;
+                };
+                let mut has_active_session = false;
+                if let Ok(mgr) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
+                    if let Ok(session_enum) = mgr.GetSessionEnumerator() {
+                        let sc = session_enum.GetCount().unwrap_or(0);
+                        for s in 0..sc {
+                            if let Ok(ctrl) = session_enum.GetSession(s) {
+                                if ctrl.GetState().ok() == Some(AudioSessionStateActive) {
+                                    let pid = ctrl
+                                        .cast::<IAudioSessionControl2>()
+                                        .ok()
+                                        .and_then(|c2| c2.GetProcessId().ok())
+                                        .unwrap_or(0);
+                                    if pid != 0 {
+                                        has_active_session = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if has_active_session {
+                    if let Ok(vol) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                        if let Ok(muted) = vol.GetMute() {
+                            active_count += 1;
+                            all_muted &= muted.as_bool();
+                        }
+                    }
+                }
+            }
+            if active_count > 0 {
+                return all_muted;
+            }
+        }
+
         let device = enumerator
             .GetDefaultAudioEndpoint(eCapture, eCommunications)
             .or_else(|_| enumerator.GetDefaultAudioEndpoint(eCapture, eConsole));
@@ -950,15 +1106,170 @@ fn remembered_tab_for_hwnd(hwnd: isize) -> Option<String> {
         .and_then(|g| g.as_ref().filter(|m| m.hwnd == hwnd).and_then(|m| m.tab_name.clone()))
 }
 
+/// Returns `true` only when Discord's UIA button tree is readable (>= 4 named buttons) and NONE
+/// of the buttons match a voice-disconnect keyword (rejects Voice Settings mic tests).
+fn discord_window_rejects_voice_call_uia(raw_hwnd: isize) -> bool {
+    if raw_hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(uia) =
+            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL)
+        else {
+            return false;
+        };
+        let Ok(root) = uia.ElementFromHandle(HWND(raw_hwnd as *mut c_void)) else {
+            return false;
+        };
+        let Ok(btn_cond) = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_BUTTON_CONTROL_TYPE_I32),
+        ) else {
+            return false;
+        };
+        let Ok(buttons) = root.FindAll(TreeScope_Descendants, &btn_cond) else {
+            return false;
+        };
+        let count = buttons.Length().unwrap_or(0).min(160);
+        let mut named_count = 0usize;
+        for i in 0..count {
+            if let Ok(btn) = buttons.GetElement(i) {
+                if let Ok(bstr) = btn.CurrentName() {
+                    let lower = bstr.to_string().trim().to_lowercase();
+                    if lower.is_empty() {
+                        continue;
+                    }
+                    named_count += 1;
+                    if DISCORD_DISCONNECT_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        named_count >= 4
+    }
+}
+
+fn invoke_meeting_button_uia(
+    raw_hwnd: isize,
+    include_keywords: &[&str],
+    exclude_keywords: &[&str],
+) -> bool {
+    if raw_hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(uia) =
+            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL)
+        else {
+            return false;
+        };
+        let Ok(btn_cond) = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_BUTTON_CONTROL_TYPE_I32),
+        ) else {
+            return false;
+        };
+
+        // Two passes: second pass gives Electron/Chromium a moment to hydrate lazy AXTree.
+        for attempt in 0..2 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            let Ok(root) = uia.ElementFromHandle(HWND(raw_hwnd as *mut c_void)) else {
+                continue;
+            };
+            let Ok(buttons) = root.FindAll(TreeScope_Descendants, &btn_cond) else {
+                continue;
+            };
+            let count = buttons.Length().unwrap_or(0).min(160);
+            for i in 0..count {
+                let Ok(btn) = buttons.GetElement(i) else {
+                    continue;
+                };
+                let Ok(bstr) = btn.CurrentName() else {
+                    continue;
+                };
+                let lower = bstr.to_string().trim().to_lowercase();
+                if lower.is_empty()
+                    || exclude_keywords.iter().any(|ex| lower.contains(ex))
+                    || !include_keywords.iter().any(|inc| lower.contains(inc))
+                {
+                    continue;
+                }
+                if let Ok(pat) =
+                    btn.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                {
+                    if pat.Invoke().is_ok() {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError> {
+    const CAM_BTNS: &[&str] = &[
+        "turn on camera",
+        "turn off camera",
+        "start video",
+        "stop video",
+        "bật camera",
+        "tắt camera",
+        "bật máy ảnh",
+        "tắt máy ảnh",
+    ];
+    const CAM_EXCL: &[&str] = &["settings", "cài đặt", "options", "tùy chọn", "background", "preview"];
+    const END_BTNS: &[&str] = &[
+        "disconnect",
+        "leave call",
+        "leave meeting",
+        "end call",
+        "hang up",
+        "leave huddle",
+        "end meeting",
+        "ngắt kết nối",
+        "rời khỏi cuộc gọi",
+        "rời khỏi cuộc họp",
+        "kết thúc cuộc gọi",
+    ];
+    const END_EXCL: &[&str] = &["settings", "cài đặt"];
+
     match action {
         MeetingAction::ToggleMic => {
             let next = !read_capture_mic_muted();
             set_capture_mic_muted(next)
         }
         MeetingAction::OpenAudioOutput => {
+            let before_fg = unsafe { GetForegroundWindow() };
             send_chord(&[VK_LWIN, VK_CONTROL], VK_V);
-            Ok(())
+
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(45));
+                let now_fg = unsafe { GetForegroundWindow() };
+                if !now_fg.0.is_null() && now_fg != before_fg {
+                    return Ok(());
+                }
+                if !now_fg.0.is_null() {
+                    let mut cls = [0u16; 64];
+                    let len = unsafe { GetClassNameW(now_fg, &mut cls) };
+                    if len > 0 {
+                        let name = String::from_utf16_lossy(&cls[..len as usize]);
+                        if name == "Windows.UI.Core.CoreWindow"
+                            || name == "Xaml_WindowedPopupClass"
+                        {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+
+            // Fallback when shell replaces Windows 11 Quick Audio flyout (e.g. WacOSShell).
+            crate::windows_network::open_windows_settings("sound")
         }
         MeetingAction::FocusWindow { hwnd } => {
             focus_meeting_hwnd(hwnd);
@@ -972,13 +1283,27 @@ pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError
             if let Some(tab) = remembered_tab_for_hwnd(hwnd) {
                 select_browser_tab_uia(hwnd, &tab);
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(110));
             match platform_id.as_str() {
                 "zoom" => send_chord(&[VK_MENU], VK_V),
-                "meet" => send_chord(&[VK_CONTROL], VK_E),
-                "teams" => send_chord(&[VK_CONTROL, VK_SHIFT], VK_O),
-                "discord" => send_chord(&[VK_CONTROL, VK_SHIFT], VK_V),
-                _ => {}
+                "teams" => {
+                    if !invoke_meeting_button_uia(hwnd, CAM_BTNS, CAM_EXCL) {
+                        send_chord(&[VK_CONTROL, VK_SHIFT], VK_O);
+                    }
+                }
+                "meet" => {
+                    if !invoke_meeting_button_uia(hwnd, CAM_BTNS, CAM_EXCL) {
+                        send_chord(&[VK_CONTROL], VK_E);
+                    }
+                }
+                "discord" => {
+                    if !invoke_meeting_button_uia(hwnd, CAM_BTNS, CAM_EXCL) {
+                        send_chord(&[VK_CONTROL, VK_SHIFT], VK_V);
+                    }
+                }
+                _ => {
+                    let _ = invoke_meeting_button_uia(hwnd, CAM_BTNS, CAM_EXCL);
+                }
             }
             Ok(())
         }
@@ -987,11 +1312,30 @@ pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError
             if let Some(tab) = remembered_tab_for_hwnd(hwnd) {
                 select_browser_tab_uia(hwnd, &tab);
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            match platform_id.as_str() {
-                "zoom" => send_chord(&[VK_MENU], VK_Q),
-                "teams" => send_chord(&[VK_CONTROL, VK_SHIFT], VK_H),
-                _ => {}
+            std::thread::sleep(Duration::from_millis(110));
+            if let Ok(mut guard) = LAST_MEETING.lock() {
+                *guard = None;
+            }
+            if let Ok(mut gate) = PENDING_DISCORD.lock() {
+                gate.clear();
+            }
+            let clicked = invoke_meeting_button_uia(hwnd, END_BTNS, END_EXCL);
+            if !clicked {
+                match platform_id.as_str() {
+                    "zoom" => {
+                        send_chord(&[VK_MENU], VK_Q);
+                        std::thread::sleep(Duration::from_millis(160));
+                        if !invoke_meeting_button_uia(
+                            hwnd,
+                            &["leave meeting", "end meeting", "rời khỏi"],
+                            &[],
+                        ) {
+                            send_single_key(VK_RETURN);
+                        }
+                    }
+                    "teams" | "slack" => send_chord(&[VK_CONTROL, VK_SHIFT], VK_H),
+                    _ => {}
+                }
             }
             Ok(())
         }
@@ -999,45 +1343,60 @@ pub fn perform_meeting_action(action: MeetingAction) -> Result<(), OsBridgeError
 }
 
 fn focus_meeting_hwnd(raw_hwnd: isize) {
-    if raw_hwnd == 0 {
-        return;
-    }
+    crate::windows_overlay::focus_external_hwnd_reliable(raw_hwnd);
+}
+
+fn send_single_key(key: VIRTUAL_KEY) {
     unsafe {
-        let hwnd = HWND(raw_hwnd as *mut c_void);
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-        let _ = SetForegroundWindow(hwnd);
+        let down = [make_key_input(key, false)];
+        let _ = SendInput(&down, size_of::<INPUT>() as i32);
+        std::thread::sleep(Duration::from_millis(24));
+        let up = [make_key_input(key, true)];
+        let _ = SendInput(&up, size_of::<INPUT>() as i32);
     }
 }
 
 fn send_chord(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) {
-    let mut inputs: Vec<INPUT> = Vec::with_capacity((modifiers.len() + 1) * 2);
-    for &m in modifiers {
-        inputs.push(make_key_input(m, false));
-    }
-    inputs.push(make_key_input(key, false));
-    inputs.push(make_key_input(key, true));
-    for &m in modifiers.iter().rev() {
-        inputs.push(make_key_input(m, true));
-    }
     unsafe {
-        let _ = SendInput(&inputs, size_of::<INPUT>() as i32);
+        for &m in modifiers {
+            let down = [make_key_input(m, false)];
+            let _ = SendInput(&down, size_of::<INPUT>() as i32);
+        }
+        if !modifiers.is_empty() {
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        let key_down = [make_key_input(key, false)];
+        let _ = SendInput(&key_down, size_of::<INPUT>() as i32);
+        std::thread::sleep(Duration::from_millis(24));
+        let key_up = [make_key_input(key, true)];
+        let _ = SendInput(&key_up, size_of::<INPUT>() as i32);
+        if !modifiers.is_empty() {
+            std::thread::sleep(Duration::from_millis(14));
+        }
+        for &m in modifiers.iter().rev() {
+            let up = [make_key_input(m, true)];
+            let _ = SendInput(&up, size_of::<INPUT>() as i32);
+        }
     }
 }
 
 fn make_key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
+    let mut flags = if key_up {
+        KEYEVENTF_KEYUP
+    } else {
+        KEYBD_EVENT_FLAGS(0)
+    };
+    if vk == VK_LWIN || vk.0 == 0x5B || vk.0 == 0x5C {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    let scan = unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) as u16 };
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
-                wScan: 0,
-                dwFlags: if key_up {
-                    KEYEVENTF_KEYUP
-                } else {
-                    Default::default()
-                },
+                wScan: scan,
+                dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -1079,7 +1438,7 @@ fn enumerate_visible_windows() -> Vec<WindowCandidate> {
     list
 }
 
-fn process_exe_basename(pid: u32) -> Option<String> {
+pub(crate) fn process_exe_basename(pid: u32) -> Option<String> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 512];
@@ -1109,18 +1468,25 @@ mod tests {
     fn discord_gate_rejects_transient_probe_and_confirms_sustained() {
         let mut gate = DiscordConfirmGate::default();
         let t0 = Instant::now();
-        assert_eq!(gate.observe("discord.exe", t0), None);
+        assert_eq!(gate.observe("discord.exe", true, t0), None);
         assert_eq!(
-            gate.observe("discord.exe", t0 + Duration::from_millis(1200)),
-            None
-        );
-        gate.clear();
-        assert_eq!(
-            gate.observe("discord.exe", t0 + Duration::from_millis(5000)),
+            gate.observe("discord.exe", true, t0 + Duration::from_millis(1200)),
             None
         );
         assert!(gate
-            .observe("discord.exe", t0 + Duration::from_millis(8600))
+            .observe("discord.exe", true, t0 + Duration::from_millis(2700))
+            .is_some());
+        gate.clear();
+        assert_eq!(
+            gate.observe("discord.exe", false, t0 + Duration::from_millis(5000)),
+            None
+        );
+        assert_eq!(
+            gate.observe("discord.exe", false, t0 + Duration::from_millis(9000)),
+            None
+        );
+        assert!(gate
+            .observe("discord.exe", false, t0 + Duration::from_millis(13100))
             .is_some());
     }
 
@@ -1128,13 +1494,13 @@ mod tests {
     fn discord_gate_resets_when_exe_changes() {
         let mut gate = DiscordConfirmGate::default();
         let t0 = Instant::now();
-        assert_eq!(gate.observe("discord.exe", t0), None);
+        assert_eq!(gate.observe("discord.exe", true, t0), None);
         assert_eq!(
-            gate.observe("discordptb.exe", t0 + Duration::from_millis(4000)),
+            gate.observe("discordptb.exe", true, t0 + Duration::from_millis(3000)),
             None
         );
         assert!(gate
-            .observe("discordptb.exe", t0 + Duration::from_millis(7600))
+            .observe("discordptb.exe", true, t0 + Duration::from_millis(5700))
             .is_some());
     }
 

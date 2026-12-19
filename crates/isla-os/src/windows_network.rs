@@ -91,6 +91,7 @@ pub fn open_windows_settings(target: &str) -> Result<(), OsBridgeError> {
         "wifi" => "ms-settings:network-wifi",
         "network" => "ms-settings:network-status",
         "bluetooth" => "ms-settings:bluetooth",
+        "sound" => "ms-settings:sound",
         _ => "ms-settings:network",
     };
 

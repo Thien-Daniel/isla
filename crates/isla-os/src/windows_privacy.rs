@@ -37,19 +37,20 @@ use crate::PrivacyDotsSnapshot;
 const POWER_DEVICE_D0: u8 = 1;
 
 pub fn poll_privacy_dots() -> PrivacyDotsSnapshot {
-    let microphone = is_microphone_capturing_audio();
+    let ignore_discord = crate::windows_meeting::is_discord_in_startup_grace();
+    let microphone = is_microphone_capturing_audio(ignore_discord);
     let (camera, sensor_location) = poll_camera_and_sensor_power_d0();
-    let location = sensor_location || is_registry_capability_active("location");
+    let location = sensor_location || is_registry_capability_active("location", false);
 
     PrivacyDotsSnapshot {
-        camera: camera || is_registry_capability_active("webcam"),
-        microphone: microphone || is_registry_capability_active("microphone"),
+        camera: camera || is_registry_capability_active("webcam", false),
+        microphone: microphone || is_registry_capability_active("microphone", ignore_discord),
         location,
     }
 }
 
 /// Checks Windows CoreAudio capture endpoints for any `AudioSessionStateActive` session.
-fn is_microphone_capturing_audio() -> bool {
+fn is_microphone_capturing_audio(ignore_discord: bool) -> bool {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
 
@@ -80,8 +81,20 @@ fn is_microphone_capturing_audio() -> bool {
                     continue;
                 };
                 if let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() {
-                    if let Ok(0) = ctrl2.GetProcessId() {
-                        continue;
+                    if let Ok(pid) = ctrl2.GetProcessId() {
+                        if pid == 0 {
+                            continue;
+                        }
+                        if ignore_discord {
+                            if let Some(exe) = crate::windows_meeting::process_exe_basename(pid) {
+                                if matches!(
+                                    exe.as_str(),
+                                    "discord.exe" | "discordptb.exe" | "discordcanary.exe"
+                                ) {
+                                    continue;
+                                }
+                            }
+                        }
                     }
                 }
                 if ctrl.GetState().ok() == Some(AudioSessionStateActive) {
@@ -212,7 +225,7 @@ unsafe fn read_string_prop(
 
 /// Checks `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\<cap>`
 /// (both packaged and `NonPackaged`) for any entry with `LastUsedTimeStart > 0 && LastUsedTimeStop == 0`.
-fn is_registry_capability_active(capability: &str) -> bool {
+fn is_registry_capability_active(capability: &str, ignore_discord: bool) -> bool {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let base_path = format!(
         "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{}",
@@ -222,12 +235,20 @@ fn is_registry_capability_active(capability: &str) -> bool {
         return false;
     };
 
+    let skip_discord = ignore_discord && capability == "microphone";
+
     for sub_name in base_key.enum_keys().flatten() {
+        if skip_discord && sub_name.to_ascii_lowercase().contains("discord") {
+            continue;
+        }
         let Ok(sub_key) = base_key.open_subkey(&sub_name) else {
             continue;
         };
         if sub_name.eq_ignore_ascii_case("NonPackaged") {
             for np_name in sub_key.enum_keys().flatten() {
+                if skip_discord && np_name.to_ascii_lowercase().contains("discord") {
+                    continue;
+                }
                 if let Ok(np_key) = sub_key.open_subkey(&np_name) {
                     if is_key_currently_active(&np_key) {
                         return true;

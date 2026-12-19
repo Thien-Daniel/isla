@@ -15,8 +15,9 @@ use isla_auth::{
 use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
 use isla_os::{
     apply_mini_app_icon_hwnd, bring_mini_app_to_front, configure_mini_app_hwnd,
-    configure_notch_overlay_hwnd, inspect_clipboard_preview, is_volume_key_pressed,
-    open_https_url, open_windows_settings, perform_meeting_action, poll_audio_and_brightness,
+    configure_notch_overlay_hwnd, inspect_clipboard_preview, is_discord_starting_up,
+    is_volume_key_pressed, open_https_url, open_windows_settings, perform_meeting_action,
+    poll_audio_and_brightness,
     poll_live_os_state, read_clipboard_sequence, send_media_command, set_lcd_brightness,
     set_master_mute, set_master_volume, set_window_bounds_atomic, switch_input_language,
     tick_overlay_cursor, toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand,
@@ -144,6 +145,16 @@ async fn meeting_action(app: AppHandle, action: MeetingAction) -> Result<(), Str
             *guard = Some(updated.clone());
         }
         let _ = app.emit("isla://live-state", &updated);
+
+        let app_delayed = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(330));
+            let settled = poll_live_os_state();
+            if let Ok(mut guard) = app_delayed.state::<IslaAppState>().live_os.lock() {
+                *guard = Some(settled.clone());
+            }
+            let _ = app_delayed.emit("isla://live-state", &settled);
+        });
         res
     })
     .await
@@ -855,8 +866,9 @@ pub fn run() {
                         } else if ab.muted != prev_ab.muted || ab.volume_percent != prev_ab.volume_percent {
                             let now = Instant::now();
                             let user_key = recent_vol_key_until.is_some_and(|t| now < t);
-                            let suppressed =
-                                endpoint_switch_suppress_until.is_some_and(|t| now < t);
+                            let suppressed = endpoint_switch_suppress_until
+                                .is_some_and(|t| now < t)
+                                || is_discord_starting_up();
                             if !suppressed || user_key {
                                 if ab.muted != prev_ab.muted {
                                     let _ = hud_handle.emit(

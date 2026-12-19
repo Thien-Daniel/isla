@@ -132,7 +132,8 @@ function renderDockIcon(id: MiniAppId) {
 }
 
 const DIAL_TICKS = Array.from({ length: 60 }, (_, i) => i + 1);
-const DIAL_STEP_PX = 12;
+const DIAL_STEP_COMPACT_PX = 7.6;
+const DIAL_STEP_EXPANDED_PX = 13;
 
 function playTimerChime() {
   try {
@@ -215,6 +216,9 @@ export function NotchShell() {
   // 1:1 Apple Timer Dial & Countdown state
   const [dialMinutes, setDialMinutes] = createSignal(15);
   const [dialDragging, setDialDragging] = createSignal(false);
+  const [dialExpanded, setDialExpanded] = createSignal(false);
+  const [dialStepPx, setDialStepPx] = createSignal(DIAL_STEP_COMPACT_PX);
+  const [dialZooming, setDialZooming] = createSignal(false);
   const [dialBlurPx, setDialBlurPx] = createSignal(0);
   const [timerActive, setTimerActive] = createSignal(false);
   const [timerRunning, setTimerRunning] = createSignal(false);
@@ -247,6 +251,7 @@ export function NotchShell() {
   const [collapsingStage1, setCollapsingStage1] = createSignal(false);
   const [collapsingRebound, setCollapsingRebound] = createSignal(false);
   const [stretchingWings, setStretchingWings] = createSignal(false);
+  const [hudCross, setHudCross] = createSignal(false);
   const [renderedState, setRenderedState] = createSignal<NotchVisualState>("normal");
   const [contentExiting, setContentExiting] = createSignal(false);
   const [lastRightBubbleKind, setLastRightBubbleKind] = createSignal<"timer" | "bluetooth">("bluetooth");
@@ -263,6 +268,8 @@ export function NotchShell() {
   let hudDismissTimer: number | undefined;
   let overlayHideTimer: number | undefined;
   let dialBlurTimer: number | undefined;
+  let dialCollapseTimer: number | undefined;
+  let dialZoomRafId = 0;
   let squishTimer: number | undefined;
   let bloomTimer: number | undefined;
   let absorbTimer: number | undefined;
@@ -277,8 +284,6 @@ export function NotchShell() {
   let prevTrackKey = "";
   let boundsRafId = 0;
 
-  let dialDragStartX = 0;
-  let dialDragStartMins = 15;
   let dialDragLastX = 0;
   let dialDragLastTime = 0;
 
@@ -448,6 +453,7 @@ export function NotchShell() {
     setCollapsingStage1(false);
     setCollapsingRebound(false);
     setStretchingWings(false);
+    setHudCross(false);
   }
 
   /**
@@ -562,6 +568,9 @@ export function NotchShell() {
     const sameSizeHudGroup = isSameSizeStandardHud(target) && isSameSizeStandardHud(curExpanded);
 
     if ((curExpanded === target || sameSizeHudGroup) && !squishing() && !collapsingStage1()) {
+      if (curExpanded !== target && sameSizeHudGroup) {
+        setHudCross(true);
+      }
       setExpandedTarget(target);
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
@@ -626,6 +635,9 @@ export function NotchShell() {
     const sameSizeHudGroup = isSameSizeStandardHud(target) && isSameSizeStandardHud(curExpanded);
 
     if ((curExpanded === target || sameSizeHudGroup) && !squishing() && !collapsingStage1()) {
+      if (curExpanded !== target && sameSizeHudGroup) {
+        setHudCross(true);
+      }
       setExpandedTarget(target);
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
@@ -745,6 +757,17 @@ export function NotchShell() {
         setContentExiting(false);
         setRenderedState(visualState());
       }, next === "squish" ? 84 : 112);
+    }
+  });
+
+  // Always reset timer dial to compact 10-20-30 ruler when leaving timer_setup
+  createEffect(() => {
+    if (visualState() !== "timer_setup") {
+      window.clearTimeout(dialCollapseTimer);
+      window.cancelAnimationFrame(dialZoomRafId);
+      setDialExpanded(false);
+      setDialStepPx(DIAL_STEP_COMPACT_PX);
+      setDialZooming(false);
     }
   });
 
@@ -1144,6 +1167,8 @@ export function NotchShell() {
       window.clearTimeout(hudDismissTimer);
       window.clearTimeout(overlayHideTimer);
       window.clearTimeout(dialBlurTimer);
+      window.clearTimeout(dialCollapseTimer);
+      window.cancelAnimationFrame(dialZoomRafId);
       clearMotionTimers();
       window.clearTimeout(contentSwapTimer);
       window.clearTimeout(gooOffTimer);
@@ -1158,15 +1183,49 @@ export function NotchShell() {
     dialBlurTimer = window.setTimeout(() => setDialBlurPx(0), delayMs);
   }
 
+  function animateDialStepTo(target: number) {
+    window.cancelAnimationFrame(dialZoomRafId);
+    setDialZooming(true);
+    let lastTime = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(48, Math.max(4, now - lastTime));
+      lastTime = now;
+      const cur = untrack(dialStepPx);
+      const diff = target - cur;
+      if (Math.abs(diff) < 0.025) {
+        setDialStepPx(target);
+        setDialZooming(false);
+        return;
+      }
+      const next = cur + diff * Math.min(1, dt * 0.02);
+      setDialStepPx(next);
+      dialZoomRafId = window.requestAnimationFrame(step);
+    };
+
+    dialZoomRafId = window.requestAnimationFrame(step);
+  }
+
+  function engageDialZoom(idleHoldMs = 920) {
+    setDialExpanded(true);
+    animateDialStepTo(DIAL_STEP_EXPANDED_PX);
+    window.clearTimeout(dialCollapseTimer);
+    if (!dialDragging()) {
+      dialCollapseTimer = window.setTimeout(() => {
+        setDialExpanded(false);
+        animateDialStepTo(DIAL_STEP_COMPACT_PX);
+      }, idleHoldMs);
+    }
+  }
+
   function handleDialPointerDown(e: PointerEvent) {
     e.stopPropagation();
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
-    dialDragStartX = e.clientX;
-    dialDragStartMins = dialMinutes();
     dialDragLastX = e.clientX;
     dialDragLastTime = performance.now();
     setDialDragging(true);
+    engageDialZoom();
   }
 
   function handleDialPointerMove(e: PointerEvent) {
@@ -1179,9 +1238,8 @@ export function NotchShell() {
     dialDragLastX = e.clientX;
     dialDragLastTime = now;
 
-    const totalDx = e.clientX - dialDragStartX;
-    const nextMins = Math.max(1, Math.min(60, dialDragStartMins - totalDx / DIAL_STEP_PX));
-    setDialMinutes(nextMins);
+    // Incremental dx divided by live dialStepPx keeps drag 1:1 finger-locked while zooming
+    setDialMinutes((prev) => Math.max(1, Math.min(60, prev - dx / dialStepPx())));
 
     // True Apple horizontal directional motion blur proportional to swipe velocity (X-axis only!)
     const blur = Math.min(4.2, Math.max(0.85, velocity * 2.4));
@@ -1199,15 +1257,21 @@ export function NotchShell() {
     setDialDragging(false);
     setDialMinutes(Math.max(1, Math.min(60, Math.round(dialMinutes()))));
     setDialBlurPx(0);
+    window.clearTimeout(dialCollapseTimer);
+    dialCollapseTimer = window.setTimeout(() => {
+      setDialExpanded(false);
+      animateDialStepTo(DIAL_STEP_COMPACT_PX);
+    }, 900);
   }
 
   function handleDialWheel(e: WheelEvent) {
     e.preventDefault();
     e.stopPropagation();
+    engageDialZoom(950);
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     const step = delta > 0 ? 1 : -1;
     setDialMinutes((prev) => Math.max(1, Math.min(60, Math.round(prev) + step)));
-    setDialBlurPx(2.2);
+    setDialBlurPx(2.0);
     scheduleDialBlurClear(150);
   }
 
@@ -1251,11 +1315,17 @@ export function NotchShell() {
   async function sendMeetingAction(action: MeetingActionPayload) {
     if (action.action === "toggle_mic") {
       setMeeting((cur) => (cur ? { ...cur, mic_muted: !cur.mic_muted } : cur));
+    } else if (action.action === "toggle_camera") {
+      setMeeting((cur) => (cur ? { ...cur, camera_active: !cur.camera_active } : cur));
     }
     if (IS_TAURI) {
       await invoke("meeting_action", { action }).catch(() => {});
     }
-    if (action.action === "focus_window" || action.action === "end_call") {
+    if (
+      action.action === "open_audio_output" ||
+      action.action === "focus_window" ||
+      action.action === "end_call"
+    ) {
       collapseExpanded();
     }
   }
@@ -1433,23 +1503,23 @@ export function NotchShell() {
     return Math.max(0, Math.min(100, (localPosition() / m.duration_secs) * 100));
   });
 
-  function renderCallCard(mt: MeetingSnapshot) {
+  function renderCallCard(mt: () => MeetingSnapshot) {
     const btConnected = () => Boolean(bluetooth()?.connected);
     return (
       <div class="isla-call-card" onClick={(e) => e.stopPropagation()}>
         <div class="isla-call-top">
           <div class="isla-call-head-left">
-            <MeetingAvatarBadge platformId={mt.platform_id} title={mt.title} />
+            <MeetingAvatarBadge platformId={mt().platform_id} title={mt().title} />
             <div class="isla-call-meta">
-              <span class="isla-call-title">{mt.title}</span>
-              <span class="isla-call-sub">{mt.platform_label}</span>
+              <span class="isla-call-title">{mt().title}</span>
+              <span class="isla-call-sub">{mt().platform_label}</span>
             </div>
           </div>
           <button
             class="isla-call-info-btn"
             aria-label="Open Meeting Window"
             title="Chuyển tới cửa sổ cuộc họp"
-            onClick={() => void sendMeetingAction({ action: "focus_window", hwnd: mt.hwnd })}
+            onClick={() => void sendMeetingAction({ action: "focus_window", hwnd: mt().hwnd })}
           >
             <CallInfoIcon />
           </button>
@@ -1473,24 +1543,24 @@ export function NotchShell() {
 
           {/* 2. Microphone Toggle: White + Black Mic when live; Dark + Slash when muted */}
           <button
-            class={`isla-call-btn ${!mt.mic_muted ? "is-active" : ""}`}
-            aria-label={mt.mic_muted ? "Unmute Microphone" : "Mute Microphone"}
-            title={mt.mic_muted ? "Bật mic" : "Tắt mic"}
+            class={`isla-call-btn ${!mt().mic_muted ? "is-active" : ""}`}
+            aria-label={mt().mic_muted ? "Unmute Microphone" : "Mute Microphone"}
+            title={mt().mic_muted ? "Bật mic" : "Tắt mic"}
             onClick={() => void sendMeetingAction({ action: "toggle_mic" })}
           >
-            <CallMicIcon muted={mt.mic_muted} />
+            <CallMicIcon muted={mt().mic_muted} />
           </button>
 
           {/* 3. Camera Toggle: White when active; Dark when off */}
           <button
-            class={`isla-call-btn ${mt.camera_active ? "is-active" : ""}`}
-            aria-label={mt.camera_active ? "Turn Camera Off" : "Turn Camera On"}
+            class={`isla-call-btn ${mt().camera_active ? "is-active" : ""}`}
+            aria-label={mt().camera_active ? "Turn Camera Off" : "Turn Camera On"}
             title="Bật / Tắt Camera"
             onClick={() =>
               void sendMeetingAction({
                 action: "toggle_camera",
-                hwnd: mt.hwnd,
-                platform_id: mt.platform_id,
+                hwnd: mt().hwnd,
+                platform_id: mt().platform_id,
               })
             }
           >
@@ -1505,8 +1575,8 @@ export function NotchShell() {
             onClick={() =>
               void sendMeetingAction({
                 action: "end_call",
-                hwnd: mt.hwnd,
-                platform_id: mt.platform_id,
+                hwnd: mt().hwnd,
+                platform_id: mt().platform_id,
               })
             }
           >
@@ -1590,6 +1660,7 @@ export function NotchShell() {
           collapsingStage1() ? "is-collapsing-stage1" : "",
           collapsingRebound() ? "is-collapsing-rebound" : "",
           stretchingWings() ? "is-stretching-wings" : "",
+          hudCross() ? "is-hud-cross" : "",
           contentExiting() ? "is-content-exiting" : "",
           overlayHiding() ? "is-overlay-hiding" : "",
         ]
@@ -1619,7 +1690,7 @@ export function NotchShell() {
               when={renderedState() === "call_left" && meeting()}
               fallback={<CallPhoneIcon size={17} color="#30D158" />}
             >
-              {(mt) => renderCallCard(mt())}
+              {(mt) => renderCallCard(mt)}
             </Show>
           </div>
 
@@ -1936,7 +2007,7 @@ export function NotchShell() {
               <div class="isla-welcome-hud" onClick={() => collapseExpanded()}>
                 <AppleWelcomeIslaEffect
                   speed={welcomeReason() === "lock" ? 0.75 : 0.9}
-                  leadDelay={0.16}
+                  leadDelay={0.22}
                 />
               </div>
             </Show>
@@ -2014,25 +2085,38 @@ export function NotchShell() {
                   title="Kéo trái / phải hoặc lăn chuột để chỉnh phút"
                 >
                   <div
-                    class={`isla-dial-track ${!dialDragging() ? "is-snapping" : ""}`}
+                    class={`isla-dial-track ${dialExpanded() ? "is-expanded" : ""} ${
+                      !dialDragging() && !dialZooming() ? "is-snapping" : ""
+                    }`}
                     style={{
-                      transform: `translateX(${-((dialMinutes() - 1) * DIAL_STEP_PX + DIAL_STEP_PX / 2)}px)`,
+                      "--dial-step": `${dialStepPx().toFixed(3)}px`,
+                      transform: `translateX(${-(
+                        (dialMinutes() - 1) * dialStepPx() +
+                        dialStepPx() / 2
+                      ).toFixed(2)}px)`,
                       filter: dialBlurPx() > 0.08 ? "url(#isla-dial-motion-blur)" : "none",
                     }}
                   >
                     <For each={DIAL_TICKS}>
                       {(minute) => {
-                        const isMajor = minute % 5 === 0;
+                        const isTen = minute % 10 === 0;
+                        const isFiveOnly = minute % 5 === 0 && !isTen;
                         const selected = () => Math.round(dialMinutes());
                         return (
                           <div class="isla-dial-tick-col">
-                            <Show when={isMajor}>
-                              <span class="isla-dial-num">{minute}</span>
+                            <Show when={isTen || isFiveOnly}>
+                              <span
+                                class={`isla-dial-num ${isFiveOnly ? "is-five-only" : "is-ten"}`}
+                              >
+                                {minute}
+                              </span>
                             </Show>
                             <span
-                              class={`isla-dial-bar ${isMajor ? "is-major" : ""} ${
-                                minute <= selected() ? "is-filled" : ""
-                              } ${minute === selected() ? "is-current" : ""}`}
+                              class={`isla-dial-bar ${isTen ? "is-major" : ""} ${
+                                isFiveOnly ? "is-five" : ""
+                              } ${minute <= selected() ? "is-filled" : ""} ${
+                                minute === selected() ? "is-current" : ""
+                              }`}
                             />
                           </div>
                         );
@@ -2079,7 +2163,7 @@ export function NotchShell() {
 
             {/* Center-Origin 1:1 Call Card (when NO media is playing) */}
             <Show when={renderedState() === "call_card" && meeting()}>
-              {(mt) => renderCallCard(mt())}
+              {(mt) => renderCallCard(mt)}
             </Show>
 
             {/* Compact Media: Playing & Playing-with-Left-Call-Bubble */}
