@@ -459,9 +459,9 @@ export function NotchShell() {
   /**
    * 3-Beat Apple Dynamic Island transition when an outer/adjacent live task turns off
    * while ≥1 other task remains active (e.g., Call ends while Music is playing):
-   * - Beat 1 (155ms): Outer circular bubble sucks into the main island pill (Jelly Goo active).
-   * - Beat 2 (148ms): Entire island retracts smoothly into the base `normal` pill (pass-through).
-   * - Beat 3 (445ms): Island springs smoothly back out to reveal the remaining task(s) in full.
+   * - Beat 1 (210ms): Outer circular bubble sucks into the main island pill (Jelly Goo active).
+   * - Beat 2 (205ms): Entire island retracts smoothly into the base `normal` pill (pass-through).
+   * - Beat 3 (590ms): Island springs smoothly back out to reveal the remaining task(s) in full.
    */
   function triggerTaskDropRetractRebloom(hadSideBubble: boolean) {
     clearMotionTimers();
@@ -476,9 +476,9 @@ export function NotchShell() {
           setStretchingWings(true);
           collapseTimer2 = window.setTimeout(() => {
             setStretchingWings(false);
-          }, 445);
-        }, 148);
-      }, 155);
+          }, 590);
+        }, 205);
+      }, 210);
     } else {
       setCollapsingStage1(true);
       collapseTimer1 = window.setTimeout(() => {
@@ -486,8 +486,8 @@ export function NotchShell() {
         setStretchingWings(true);
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
-        }, 445);
-      }, 148);
+        }, 590);
+      }, 205);
     }
   }
 
@@ -495,8 +495,8 @@ export function NotchShell() {
    * Collapses any expanded card:
    * - Side-bubble cards (`connected_right`, `call_left`, `timer_running_right`) shrink straight back
    *   into their respective side circle with cushion rebound when still active!
-   * - Other cards either rebound directly to `normal` (470ms) or pass through `normal` (148ms)
-   *   before springing wings/bubbles out (445ms).
+   * - Other cards either rebound directly to `normal` (610ms) or pass through `normal` (205ms)
+   *   before springing wings/bubbles out (590ms).
    */
   function collapseExpanded() {
     const current = expandedTarget();
@@ -507,21 +507,21 @@ export function NotchShell() {
     if (current === "connected_right" && (media() || meeting()) && bluetooth()?.connected) {
       setExpandedTarget("none");
       setCollapsingRebound(true);
-      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 470);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
       return;
     }
 
     if (current === "timer_running_right" && (media() || meeting()) && timerActive()) {
       setExpandedTarget("none");
       setCollapsingRebound(true);
-      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 470);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
       return;
     }
 
     if (current === "call_left" && media() && meeting()) {
       setExpandedTarget("none");
       setCollapsingRebound(true);
-      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 470);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
       return;
     }
 
@@ -542,11 +542,11 @@ export function NotchShell() {
         setStretchingWings(true);
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
-        }, 445);
-      }, 148);
+        }, 590);
+      }, 205);
     } else {
       setCollapsingRebound(true);
-      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 470);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
     }
   }
 
@@ -557,7 +557,7 @@ export function NotchShell() {
    *    `timer_running_right`) blooms straight out of that bubble with liquid goo & inertia!
    * 3. Switching between ANY different expanded modes OR expanding the Main Island when an adjacent
    *    circular bubble is present -> pulls back / absorbs the side bubble into the Normal pill FIRST
-   *    (148ms pass-through), then smoothly springs out into the target banner (530ms)!
+   *    (205ms pass-through), then smoothly springs out into the target banner (700ms)!
    */
   function openExpanded(target: ExpandedOverlay, autoDismissMs?: number) {
     window.clearTimeout(hudDismissTimer);
@@ -600,13 +600,13 @@ export function NotchShell() {
       collapseTimer1 = window.setTimeout(() => {
         setCollapsingStage1(false);
         setBlooming(true);
-        bloomTimer = window.setTimeout(() => setBlooming(false), 530);
-      }, 148);
+        bloomTimer = window.setTimeout(() => setBlooming(false), 700);
+      }, 205);
 
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
-        }, autoDismissMs + 148);
+        }, autoDismissMs + 205);
       }
       return;
     }
@@ -616,7 +616,7 @@ export function NotchShell() {
     }
     setExpandedTarget(target);
     setBlooming(true);
-    bloomTimer = window.setTimeout(() => setBlooming(false), 530);
+    bloomTimer = window.setTimeout(() => setBlooming(false), 700);
     if (autoDismissMs) {
       hudDismissTimer = window.setTimeout(() => {
         if (expandedTarget() === target) collapseExpanded();
@@ -656,13 +656,13 @@ export function NotchShell() {
       collapseTimer1 = window.setTimeout(() => {
         setCollapsingStage1(false);
         setBlooming(true);
-        bloomTimer = window.setTimeout(() => setBlooming(false), 530);
-      }, 148);
+        bloomTimer = window.setTimeout(() => setBlooming(false), 700);
+      }, 205);
 
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
-        }, autoDismissMs + 148);
+        }, autoDismissMs + 205);
       }
       return;
     }
@@ -673,13 +673,13 @@ export function NotchShell() {
     squishTimer = window.setTimeout(() => {
       setSquishing(false);
       setBlooming(true);
-      bloomTimer = window.setTimeout(() => setBlooming(false), 530);
-    }, 92);
+      bloomTimer = window.setTimeout(() => setBlooming(false), 700);
+    }, 135);
 
     if (autoDismissMs) {
       hudDismissTimer = window.setTimeout(() => {
         if (expandedTarget() === target) collapseExpanded();
-      }, autoDismissMs + 92);
+      }, autoDismissMs + 135);
     }
   }
 
@@ -756,7 +756,7 @@ export function NotchShell() {
       contentSwapTimer = window.setTimeout(() => {
         setContentExiting(false);
         setRenderedState(visualState());
-      }, next === "squish" ? 84 : 112);
+      }, next === "squish" ? 115 : 145);
     }
   });
 
@@ -786,11 +786,11 @@ export function NotchShell() {
     ) {
       setUseGoo(true);
     } else if (useGoo()) {
-      gooOffTimer = window.setTimeout(() => setUseGoo(false), 580);
+      gooOffTimer = window.setTimeout(() => setUseGoo(false), 720);
     }
   });
 
-  function syncBoundsForDuration(durationMs = 860) {
+  function syncBoundsForDuration(durationMs = 1050) {
     if (!IS_TAURI) return;
     window.cancelAnimationFrame(boundsRafId);
     const start = performance.now();
@@ -816,7 +816,7 @@ export function NotchShell() {
     visualState();
     absorbingSide();
     hovered();
-    syncBoundsForDuration(860);
+    syncBoundsForDuration(1050);
   });
 
   function triggerArtFlip(dir: "next" | "prev") {
@@ -1198,7 +1198,7 @@ export function NotchShell() {
         setDialZooming(false);
         return;
       }
-      const next = cur + diff * Math.min(1, dt * 0.02);
+      const next = cur + diff * Math.min(1, dt * 0.0115);
       setDialStepPx(next);
       dialZoomRafId = window.requestAnimationFrame(step);
     };
@@ -1206,7 +1206,7 @@ export function NotchShell() {
     dialZoomRafId = window.requestAnimationFrame(step);
   }
 
-  function engageDialZoom(idleHoldMs = 920) {
+  function engageDialZoom(idleHoldMs = 240) {
     setDialExpanded(true);
     animateDialStepTo(DIAL_STEP_EXPANDED_PX);
     window.clearTimeout(dialCollapseTimer);
@@ -1214,6 +1214,8 @@ export function NotchShell() {
       dialCollapseTimer = window.setTimeout(() => {
         setDialExpanded(false);
         animateDialStepTo(DIAL_STEP_COMPACT_PX);
+        setDialBlurPx(1.65);
+        scheduleDialBlurClear(210);
       }, idleHoldMs);
     }
   }
@@ -1226,6 +1228,8 @@ export function NotchShell() {
     dialDragLastTime = performance.now();
     setDialDragging(true);
     engageDialZoom();
+    setDialBlurPx(1.5);
+    scheduleDialBlurClear(200);
   }
 
   function handleDialPointerMove(e: PointerEvent) {
@@ -1256,23 +1260,22 @@ export function NotchShell() {
     }
     setDialDragging(false);
     setDialMinutes(Math.max(1, Math.min(60, Math.round(dialMinutes()))));
-    setDialBlurPx(0);
     window.clearTimeout(dialCollapseTimer);
-    dialCollapseTimer = window.setTimeout(() => {
-      setDialExpanded(false);
-      animateDialStepTo(DIAL_STEP_COMPACT_PX);
-    }, 900);
+    setDialExpanded(false);
+    animateDialStepTo(DIAL_STEP_COMPACT_PX);
+    setDialBlurPx(1.85);
+    scheduleDialBlurClear(230);
   }
 
   function handleDialWheel(e: WheelEvent) {
     e.preventDefault();
     e.stopPropagation();
-    engageDialZoom(950);
+    engageDialZoom(240);
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     const step = delta > 0 ? 1 : -1;
     setDialMinutes((prev) => Math.max(1, Math.min(60, Math.round(prev) + step)));
-    setDialBlurPx(2.0);
-    scheduleDialBlurClear(150);
+    setDialBlurPx(1.9);
+    scheduleDialBlurClear(210);
   }
 
   function startConfiguredTimer(e: MouseEvent) {
@@ -2007,7 +2010,7 @@ export function NotchShell() {
               <div class="isla-welcome-hud" onClick={() => collapseExpanded()}>
                 <AppleWelcomeIslaEffect
                   speed={welcomeReason() === "lock" ? 0.75 : 0.9}
-                  leadDelay={0.22}
+                  leadDelay={0.28}
                 />
               </div>
             </Show>
@@ -2086,8 +2089,8 @@ export function NotchShell() {
                 >
                   <div
                     class={`isla-dial-track ${dialExpanded() ? "is-expanded" : ""} ${
-                      !dialDragging() && !dialZooming() ? "is-snapping" : ""
-                    }`}
+                      dialZooming() ? "is-zooming" : ""
+                    } ${!dialDragging() && !dialZooming() ? "is-snapping" : ""}`}
                     style={{
                       "--dial-step": `${dialStepPx().toFixed(3)}px`,
                       transform: `translateX(${-(
