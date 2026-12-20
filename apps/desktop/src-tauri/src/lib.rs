@@ -862,7 +862,7 @@ pub fn run() {
                         if ab.endpoint_id != prev_ab.endpoint_id {
                             // Suppress automatic Windows volume/mute jump during audio endpoint switches (e.g. Bluetooth connect)
                             endpoint_switch_suppress_until =
-                                Some(Instant::now() + Duration::from_secs(5));
+                                Some(Instant::now() + Duration::from_millis(2600));
                         } else if ab.muted != prev_ab.muted || ab.volume_percent != prev_ab.volume_percent {
                             let now = Instant::now();
                             let user_key = recent_vol_key_until.is_some_and(|t| now < t);

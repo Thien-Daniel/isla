@@ -460,7 +460,7 @@ export function NotchShell() {
    * 3-Beat Apple Dynamic Island transition when an outer/adjacent live task turns off
    * while ≥1 other task remains active (e.g., Call ends while Music is playing):
    * - Beat 1 (210ms): Outer circular bubble sucks into the main island pill (Jelly Goo active).
-   * - Beat 2 (205ms): Entire island retracts smoothly into the base `normal` pill (pass-through).
+   * - Beat 2 (285ms): Entire island retracts smoothly into the base `normal` pill (pass-through).
    * - Beat 3 (590ms): Island springs smoothly back out to reveal the remaining task(s) in full.
    */
   function triggerTaskDropRetractRebloom(hadSideBubble: boolean) {
@@ -477,7 +477,7 @@ export function NotchShell() {
           collapseTimer2 = window.setTimeout(() => {
             setStretchingWings(false);
           }, 590);
-        }, 205);
+        }, 285);
       }, 210);
     } else {
       setCollapsingStage1(true);
@@ -487,43 +487,20 @@ export function NotchShell() {
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
         }, 590);
-      }, 205);
+      }, 285);
     }
   }
 
   /**
    * Collapses any expanded card:
-   * - Side-bubble cards (`connected_right`, `call_left`, `timer_running_right`) shrink straight back
-   *   into their respective side circle with cushion rebound when still active!
-   * - Other cards either rebound directly to `normal` (610ms) or pass through `normal` (205ms)
-   *   before springing wings/bubbles out (590ms).
+   * Every popup retracts back to the base `normal` pill first, then re-blooms any
+   * underlying compact live-activity pill/wings cleanly outward (590ms).
    */
   function collapseExpanded() {
     const current = expandedTarget();
     if (current === "none") return;
 
     clearMotionTimers();
-
-    if (current === "connected_right" && (media() || meeting()) && bluetooth()?.connected) {
-      setExpandedTarget("none");
-      setCollapsingRebound(true);
-      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
-      return;
-    }
-
-    if (current === "timer_running_right" && (media() || meeting()) && timerActive()) {
-      setExpandedTarget("none");
-      setCollapsingRebound(true);
-      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
-      return;
-    }
-
-    if (current === "call_left" && media() && meeting()) {
-      setExpandedTarget("none");
-      setCollapsingRebound(true);
-      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
-      return;
-    }
 
     if (current === "hud_welcome" && welcomeBootLocked()) {
       setWelcomeBootLocked(false);
@@ -533,7 +510,12 @@ export function NotchShell() {
     setExpandedTarget("none");
 
     if (targetAfter !== "normal") {
-      if (hasAdjacentSideBubble(targetAfter)) {
+      if (
+        current === "connected_right" ||
+        current === "timer_running_right" ||
+        current === "call_left" ||
+        hasAdjacentSideBubble(targetAfter)
+      ) {
         setUseGoo(true);
       }
       setCollapsingStage1(true);
@@ -543,7 +525,7 @@ export function NotchShell() {
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
         }, 590);
-      }, 205);
+      }, 295);
     } else {
       setCollapsingRebound(true);
       reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
@@ -557,7 +539,7 @@ export function NotchShell() {
    *    `timer_running_right`) blooms straight out of that bubble with liquid goo & inertia!
    * 3. Switching between ANY different expanded modes OR expanding the Main Island when an adjacent
    *    circular bubble is present -> pulls back / absorbs the side bubble into the Normal pill FIRST
-   *    (205ms pass-through), then smoothly springs out into the target banner (700ms)!
+   *    (285ms pass-through), then smoothly springs out into the target banner (700ms)!
    */
   function openExpanded(target: ExpandedOverlay, autoDismissMs?: number) {
     window.clearTimeout(hudDismissTimer);
@@ -601,12 +583,12 @@ export function NotchShell() {
         setCollapsingStage1(false);
         setBlooming(true);
         bloomTimer = window.setTimeout(() => setBlooming(false), 700);
-      }, 205);
+      }, 285);
 
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
-        }, autoDismissMs + 205);
+        }, autoDismissMs + 285);
       }
       return;
     }
@@ -657,12 +639,12 @@ export function NotchShell() {
         setCollapsingStage1(false);
         setBlooming(true);
         bloomTimer = window.setTimeout(() => setBlooming(false), 700);
-      }, 205);
+      }, 285);
 
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
-        }, autoDismissMs + 205);
+        }, autoDismissMs + 285);
       }
       return;
     }
@@ -684,7 +666,7 @@ export function NotchShell() {
   }
 
   function openBluetoothBanner() {
-    openExpanded("connected");
+    openExpanded("connected", 3400);
   }
 
   function openCallBanner() {
@@ -946,7 +928,7 @@ export function NotchShell() {
       setBluetooth(bt);
 
       if (!inStartupWarmup && nowKey && nowKey !== lastBtDeviceKey) {
-        btConnectShieldUntil = performance.now() + 5000;
+        btConnectShieldUntil = performance.now() + 2600;
         openExpanded("connected");
         window.clearTimeout(btToastTimer);
         btToastTimer = window.setTimeout(() => {
@@ -1047,24 +1029,7 @@ export function NotchShell() {
       }
 
       const inBtShield = performance.now() < btConnectShieldUntil;
-      if (inBtShield) {
-        const isUserVolKey =
-          (ev.kind === "volume" || ev.kind === "mute") && Boolean(ev.user_triggered);
-        if (ev.kind !== "session_welcome" && !isUserVolKey) {
-          if (ev.kind === "volume" || ev.kind === "mute") {
-            setIsMuted(ev.muted);
-            setVolumePct(ev.level);
-          }
-          return;
-        }
-      }
-
-      const curExpanded = expandedTarget();
-      if (
-        (curExpanded === "connected" || curExpanded === "connected_right") &&
-        (ev.kind === "volume" || ev.kind === "mute") &&
-        !ev.user_triggered
-      ) {
+      if (inBtShield && (ev.kind === "volume" || ev.kind === "mute") && !ev.user_triggered) {
         setIsMuted(ev.muted);
         setVolumePct(ev.level);
         return;
@@ -2010,7 +1975,7 @@ export function NotchShell() {
               <div class="isla-welcome-hud" onClick={() => collapseExpanded()}>
                 <AppleWelcomeIslaEffect
                   speed={welcomeReason() === "lock" ? 0.75 : 0.9}
-                  leadDelay={0.28}
+                  leadDelay={0.22}
                 />
               </div>
             </Show>
