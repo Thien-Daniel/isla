@@ -8,7 +8,8 @@
 //! - System Master Volume, Mute (`SilentMode`), Display Brightness (`\\.\LCD`), & Clipboard watcher
 //! - `Win + Tab` & `Win + D` immune, non-activating Win32 Notch overlay cursor hit-testing
 
-use std::time::Instant;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -75,11 +76,22 @@ pub enum OverlayDisplayMode {
     Gaming,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayModeTransition {
+    pub mode: OverlayDisplayMode,
+    pub silent: bool,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct OverlayHideState {
     pub active_mode: OverlayDisplayMode,
+    pub active_hwnd: isize,
     pub entered_at: Option<Instant>,
+    pub hide_after: Duration,
     pub hidden: bool,
+    /// HWNDs already notified for their current fullscreen/gaming session:
+    /// hwnd -> (mode, optional timestamp since observed non-fullscreen in foreground)
+    pub notified_hwnds: HashMap<isize, (OverlayDisplayMode, Option<Instant>)>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -88,7 +100,7 @@ pub struct OverlayTickResult {
     pub passthrough: bool,
     pub clicked_outside: bool,
     pub fullscreen_hidden: bool,
-    pub mode_transition: Option<OverlayDisplayMode>,
+    pub mode_transition: Option<OverlayModeTransition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -236,6 +248,7 @@ pub enum SystemHudEvent {
     },
     OverlayMode {
         mode: OverlayDisplayMode,
+        silent: bool,
     },
 }
 

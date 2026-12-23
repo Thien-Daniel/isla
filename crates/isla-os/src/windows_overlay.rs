@@ -47,16 +47,18 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, LoadImageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
-    HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, WM_SETICON, WS_CAPTION, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    IsIconic, IsWindow, IsWindowVisible, LoadImageW, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
+    GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+    LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, WM_SETICON, WS_CAPTION,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
-use crate::{NotchHitBounds, OverlayDisplayMode, OverlayHideState, OverlayTickResult};
+use crate::{
+    NotchHitBounds, OverlayDisplayMode, OverlayHideState, OverlayModeTransition, OverlayTickResult,
+};
 
 static HIDDEN_OWNER_HWND: OnceLock<isize> = OnceLock::new();
 
@@ -452,7 +454,9 @@ pub fn set_window_bounds_atomic(raw_hwnd: isize, x: i32, y: i32, width: i32, hei
     }
 }
 
-const OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(2250);
+const OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(2150);
+const OVERLAY_SILENT_HIDE_DELAY: Duration = Duration::from_millis(450);
+const EXIT_FULLSCREEN_CONFIRM: Duration = Duration::from_millis(900);
 const GAME_CONFIG_CACHE_TTL: Duration = Duration::from_secs(10);
 
 static GAME_CONFIG_STORE_CACHE: OnceLock<Mutex<(Option<Instant>, HashSet<String>)>> =
@@ -482,15 +486,20 @@ pub fn tick_overlay_cursor(
         *tick_counter = tick_counter.wrapping_add(1);
 
         // Check fullscreen video / slide presentation / gaming mode every 6 ticks (~150ms), or continuously while active
-        let detected = if !hide_on_fullscreen {
-            OverlayDisplayMode::None
+        let mode_transition = if !hide_on_fullscreen {
+            hide_state.notified_hwnds.clear();
+            advance_overlay_hide_state(hide_state, OverlayDisplayMode::None, 0, Instant::now())
         } else if *tick_counter % 6 == 0 || hide_state.active_mode != OverlayDisplayMode::None {
-            detect_overlay_mode(hwnd)
+            if *tick_counter % 40 == 0 && !hide_state.notified_hwnds.is_empty() {
+                hide_state
+                    .notified_hwnds
+                    .retain(|&h, _| IsWindow(HWND(h as *mut c_void)).as_bool());
+            }
+            let (detected, fg_hwnd) = detect_overlay_mode(hwnd);
+            advance_overlay_hide_state(hide_state, detected, fg_hwnd, Instant::now())
         } else {
-            hide_state.active_mode
+            None
         };
-
-        let mode_transition = advance_overlay_hide_state(hide_state, detected, Instant::now());
 
         if hide_state.hidden {
             if IsWindowVisible(hwnd).as_bool() {
@@ -627,29 +636,90 @@ pub fn tick_overlay_cursor(
 fn advance_overlay_hide_state(
     state: &mut OverlayHideState,
     detected: OverlayDisplayMode,
+    fg_hwnd: isize,
     now: Instant,
-) -> Option<OverlayDisplayMode> {
+) -> Option<OverlayModeTransition> {
     if detected == OverlayDisplayMode::None {
+        for (&h, (_, exit_since)) in state.notified_hwnds.iter_mut() {
+            if h != fg_hwnd {
+                *exit_since = None;
+            }
+        }
+        if fg_hwnd != 0 {
+            let confirmed_exit = if let Some((_, exit_since)) = state.notified_hwnds.get_mut(&fg_hwnd)
+            {
+                match *exit_since {
+                    None => {
+                        *exit_since = Some(now);
+                        false
+                    }
+                    Some(since) => now.saturating_duration_since(since) >= EXIT_FULLSCREEN_CONFIRM,
+                }
+            } else {
+                false
+            };
+            if confirmed_exit {
+                state.notified_hwnds.remove(&fg_hwnd);
+            }
+        }
+
         if state.active_mode != OverlayDisplayMode::None {
             state.active_mode = OverlayDisplayMode::None;
+            state.active_hwnd = 0;
             state.entered_at = None;
+            state.hide_after = Duration::ZERO;
             state.hidden = false;
-            return Some(OverlayDisplayMode::None);
+            return Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::None,
+                silent: false,
+            });
         }
         return None;
     }
 
-    if detected != state.active_mode {
+    if let Some((_, exit_since)) = state.notified_hwnds.get_mut(&fg_hwnd) {
+        *exit_since = None;
+    }
+
+    if detected != state.active_mode || fg_hwnd != state.active_hwnd {
+        let already_notified = fg_hwnd != 0
+            && state
+                .notified_hwnds
+                .get(&fg_hwnd)
+                .is_some_and(|(m, _)| *m == detected);
+
         state.active_mode = detected;
+        state.active_hwnd = fg_hwnd;
+
+        if already_notified {
+            if state.hidden {
+                return None;
+            }
+            state.entered_at = Some(now);
+            state.hide_after = OVERLAY_SILENT_HIDE_DELAY;
+            state.hidden = false;
+            return Some(OverlayModeTransition {
+                mode: detected,
+                silent: true,
+            });
+        }
+
+        if fg_hwnd != 0 {
+            state.notified_hwnds.insert(fg_hwnd, (detected, None));
+        }
         state.entered_at = Some(now);
+        state.hide_after = OVERLAY_HIDE_DELAY;
         state.hidden = false;
-        return Some(detected);
+        return Some(OverlayModeTransition {
+            mode: detected,
+            silent: false,
+        });
     }
 
     if !state.hidden
         && state
             .entered_at
-            .is_some_and(|t| now.saturating_duration_since(t) >= OVERLAY_HIDE_DELAY)
+            .is_some_and(|t| now.saturating_duration_since(t) >= state.hide_after)
     {
         state.hidden = true;
     }
@@ -825,11 +895,12 @@ fn classify_overlay_mode(
 /// Detects Full Screen Mode (YouTube, Netflix, VLC, browser F11, PowerPoint Slide Show) and
 /// Gaming Mode (Windows GameConfigStore / D3D fullscreen / game engines) on the Notch's monitor
 /// while strictly ignoring Desktop, Taskbar, Alt+Tab, and WacOS shell overlays.
-unsafe fn detect_overlay_mode(notch_hwnd: HWND) -> OverlayDisplayMode {
+unsafe fn detect_overlay_mode(notch_hwnd: HWND) -> (OverlayDisplayMode, isize) {
     let fg = GetForegroundWindow();
     if fg.0.is_null() || fg == notch_hwnd {
-        return OverlayDisplayMode::None;
+        return (OverlayDisplayMode::None, 0);
     }
+    let fg_hwnd = fg.0 as isize;
 
     let mut class_buf = [0u16; 64];
     let len = GetClassNameW(fg, &mut class_buf);
@@ -840,19 +911,19 @@ unsafe fn detect_overlay_mode(notch_hwnd: HWND) -> OverlayDisplayMode {
     };
 
     if is_ignored_shell_class(&class_name) {
-        return OverlayDisplayMode::None;
+        return (OverlayDisplayMode::None, 0);
     }
 
     let (full_path, exe) = hwnd_exe_paths(fg).unwrap_or_default();
     if is_ignored_shell_exe(&exe) {
-        return OverlayDisplayMode::None;
+        return (OverlayDisplayMode::None, 0);
     }
 
     // Check if foreground window is on the same monitor as our Notch
     let notch_mon = MonitorFromWindow(notch_hwnd, MONITOR_DEFAULTTOPRIMARY);
     let fg_mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
     if notch_mon != fg_mon {
-        return OverlayDisplayMode::None;
+        return (OverlayDisplayMode::None, fg_hwnd);
     }
 
     let (quns_presentation, quns_d3d_fullscreen, quns_busy) = match SHQueryUserNotificationState() {
@@ -892,7 +963,7 @@ unsafe fn detect_overlay_mode(notch_hwnd: HWND) -> OverlayDisplayMode {
 
     let in_game_config_store = is_in_game_config_store(&full_path);
 
-    classify_overlay_mode(
+    let mode = classify_overlay_mode(
         &exe,
         &full_path,
         &class_name,
@@ -903,7 +974,8 @@ unsafe fn detect_overlay_mode(notch_hwnd: HWND) -> OverlayDisplayMode {
         borderless_or_no_frame,
         window_size_ok_for_game,
         in_game_config_store,
-    )
+    );
+    (mode, fg_hwnd)
 }
 
 fn is_ignored_shell_class(class_name: &str) -> bool {
@@ -1112,8 +1184,11 @@ mod tests {
         let t0 = Instant::now();
 
         assert_eq!(
-            advance_overlay_hide_state(&mut state, OverlayDisplayMode::Gaming, t0),
-            Some(OverlayDisplayMode::Gaming)
+            advance_overlay_hide_state(&mut state, OverlayDisplayMode::Gaming, 1001, t0),
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::Gaming,
+                silent: false,
+            })
         );
         assert!(!state.hidden);
 
@@ -1121,6 +1196,7 @@ mod tests {
             advance_overlay_hide_state(
                 &mut state,
                 OverlayDisplayMode::Gaming,
+                1001,
                 t0 + Duration::from_millis(1800)
             ),
             None
@@ -1131,6 +1207,7 @@ mod tests {
             advance_overlay_hide_state(
                 &mut state,
                 OverlayDisplayMode::Gaming,
+                1001,
                 t0 + OVERLAY_HIDE_DELAY
             ),
             None
@@ -1141,11 +1218,131 @@ mod tests {
             advance_overlay_hide_state(
                 &mut state,
                 OverlayDisplayMode::None,
+                2002,
                 t0 + Duration::from_millis(3000)
             ),
-            Some(OverlayDisplayMode::None)
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::None,
+                silent: false,
+            })
         );
         assert!(!state.hidden);
         assert_eq!(state.active_mode, OverlayDisplayMode::None);
+    }
+
+    #[test]
+    fn per_window_fullscreen_session_suppresses_repeat_popup() {
+        let mut state = OverlayHideState::default();
+        let t0 = Instant::now();
+        let app_a = 111isize;
+        let app_b = 222isize;
+
+        // App A enters fullscreen -> notify
+        assert_eq!(
+            advance_overlay_hide_state(&mut state, OverlayDisplayMode::FullScreen, app_a, t0),
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::FullScreen,
+                silent: false,
+            })
+        );
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::FullScreen,
+                app_a,
+                t0 + OVERLAY_HIDE_DELAY
+            ),
+            None
+        );
+        assert!(state.hidden);
+
+        // Switch to App B (non-fullscreen) -> restore notch
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::None,
+                app_b,
+                t0 + Duration::from_millis(3000)
+            ),
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::None,
+                silent: false,
+            })
+        );
+        assert!(!state.hidden);
+
+        // Switch back to App A -> silent hide without popup
+        let t_back = t0 + Duration::from_millis(5000);
+        assert_eq!(
+            advance_overlay_hide_state(&mut state, OverlayDisplayMode::FullScreen, app_a, t_back),
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::FullScreen,
+                silent: true,
+            })
+        );
+        assert!(!state.hidden);
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::FullScreen,
+                app_a,
+                t_back + OVERLAY_SILENT_HIDE_DELAY
+            ),
+            None
+        );
+        assert!(state.hidden);
+
+        // Brief non-fullscreen flicker on App A (< EXIT_FULLSCREEN_CONFIRM) keeps session
+        let t_flicker = t_back + Duration::from_millis(1000);
+        assert_eq!(
+            advance_overlay_hide_state(&mut state, OverlayDisplayMode::None, app_a, t_flicker),
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::None,
+                silent: false,
+            })
+        );
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::FullScreen,
+                app_a,
+                t_flicker + Duration::from_millis(400)
+            ),
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::FullScreen,
+                silent: true,
+            })
+        );
+
+        // Sustained exit on App A (>= EXIT_FULLSCREEN_CONFIRM) resets session
+        let t_exit = t_flicker + Duration::from_millis(1000);
+        assert_eq!(
+            advance_overlay_hide_state(&mut state, OverlayDisplayMode::None, app_a, t_exit),
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::None,
+                silent: false,
+            })
+        );
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::None,
+                app_a,
+                t_exit + EXIT_FULLSCREEN_CONFIRM
+            ),
+            None
+        );
+        assert_eq!(
+            advance_overlay_hide_state(
+                &mut state,
+                OverlayDisplayMode::FullScreen,
+                app_a,
+                t_exit + EXIT_FULLSCREEN_CONFIRM + Duration::from_millis(100)
+            ),
+            Some(OverlayModeTransition {
+                mode: OverlayDisplayMode::FullScreen,
+                silent: false,
+            })
+        );
     }
 }

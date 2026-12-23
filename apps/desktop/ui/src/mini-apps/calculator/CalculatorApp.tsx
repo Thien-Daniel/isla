@@ -13,8 +13,10 @@ import {
   AngleUnit,
   BinaryOp,
   CalcMode,
+  CurrencyRatesState,
   ExprToken,
   HistoryEntry,
+  MathNoteDoc,
   ProgBase,
   ProgWordSize,
   UNIT_CATEGORIES,
@@ -24,11 +26,14 @@ import {
   binaryOpSymbol,
   cleanFloat,
   convertUnitValue,
+  evaluateMathNotes,
   evaluateTokens,
+  fetchLiveCurrencyRates,
   formatBuffer,
   formatCalcNumber,
   formatProgValue,
   formatTokensPreview,
+  loadCachedCurrencyRates,
   maskWord,
   toSignedBigInt,
   unaryOpLabel,
@@ -39,6 +44,33 @@ import "./calculator.css";
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const STORAGE_HISTORY = "isla.calc.history.v1";
 const STORAGE_PREFS = "isla.calc.prefs.v1";
+const STORAGE_MATH_NOTES = "isla.calc.math_notes.v1";
+
+const DEFAULT_MATH_NOTE_BODY = `gia = 50000
+so_luong = 3
+Tiền hàng: gia * so_luong =
+Giảm giá 15%: gia * so_luong - 15% =
+100 USD to VND =
+15 km -> mi =
+sum =`;
+
+function loadMathNotes(): MathNoteDoc[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_MATH_NOTES);
+    if (raw) {
+      const parsed = JSON.parse(raw) as MathNoteDoc[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  return [
+    {
+      id: `mn-${Date.now()}`,
+      title: "Bảng tính nhanh",
+      content: DEFAULT_MATH_NOTE_BODY,
+      updatedAt: Date.now(),
+    },
+  ];
+}
 
 interface CalcPrefs {
   mode: CalcMode;
@@ -58,9 +90,9 @@ function loadPrefs(): CalcPrefs {
     convertMode: false,
     sidebarOpen: false,
     angleUnit: "deg",
-    catId: "length",
-    fromUnit: "km",
-    toUnit: "mi",
+    catId: "currency",
+    fromUnit: "usd",
+    toUnit: "vnd",
   };
   try {
     const raw = localStorage.getItem(STORAGE_PREFS);
@@ -238,6 +270,94 @@ export function CalculatorApp() {
   const [fromUnitId, setFromUnitId] = createSignal<string>(initialPrefs.fromUnit);
   const [toUnitId, setToUnitId] = createSignal<string>(initialPrefs.toUnit);
   const [activeConvertRow, setActiveConvertRow] = createSignal<"from" | "to">("from");
+  const [currencyState, setCurrencyState] = createSignal<CurrencyRatesState>(
+    loadCachedCurrencyRates()
+  );
+
+  // Math Notes State
+  const [mathNotes, setMathNotes] = createSignal<MathNoteDoc[]>(loadMathNotes());
+  const [activeMathNoteId, setActiveMathNoteId] = createSignal<string>(mathNotes()[0]?.id ?? "");
+  const [mnCopyToast, setMnCopyToast] = createSignal<boolean>(false);
+  let mnTextareaRef: HTMLTextAreaElement | undefined;
+  let mnMirrorRef: HTMLDivElement | undefined;
+  let mnToastTimer: number | undefined;
+
+  const activeMathNote = createMemo<MathNoteDoc | null>(
+    () => mathNotes().find((n) => n.id === activeMathNoteId()) ?? mathNotes()[0] ?? null
+  );
+
+  const mathEval = createMemo(() => {
+    const doc = activeMathNote();
+    if (!doc) return { lines: [], vars: [] };
+    return evaluateMathNotes(doc.content, angleUnit(), currencyState().rates);
+  });
+
+  function persistMathNotes(next: MathNoteDoc[]) {
+    setMathNotes(next);
+    try {
+      localStorage.setItem(STORAGE_MATH_NOTES, JSON.stringify(next));
+    } catch {}
+  }
+
+  function createNewMathNote() {
+    const item: MathNoteDoc = {
+      id: `mn-${Date.now()}`,
+      title: `Ghi chú ${mathNotes().length + 1}`,
+      content: "",
+      updatedAt: Date.now(),
+    };
+    persistMathNotes([item, ...mathNotes()]);
+    setActiveMathNoteId(item.id);
+    requestAnimationFrame(() => mnTextareaRef?.focus());
+  }
+
+  function updateActiveMathNote(patch: Partial<MathNoteDoc>) {
+    const cur = activeMathNote();
+    if (!cur) return;
+    persistMathNotes(
+      mathNotes().map((n) => (n.id === cur.id ? { ...n, ...patch, updatedAt: Date.now() } : n))
+    );
+  }
+
+  function deleteMathNote(id: string, e: MouseEvent) {
+    e.stopPropagation();
+    const next = mathNotes().filter((n) => n.id !== id);
+    if (next.length === 0) {
+      const fresh: MathNoteDoc = {
+        id: `mn-${Date.now()}`,
+        title: "Bảng tính nhanh",
+        content: "",
+        updatedAt: Date.now(),
+      };
+      persistMathNotes([fresh]);
+      setActiveMathNoteId(fresh.id);
+      return;
+    }
+    persistMathNotes(next);
+    if (activeMathNoteId() === id) setActiveMathNoteId(next[0].id);
+  }
+
+  function copyMathNoteWithResults() {
+    const doc = activeMathNote();
+    if (!doc) return;
+    const text = mathEval()
+      .lines.map((l) => {
+        if (!l.displayResult) return l.raw;
+        return `${l.raw} ${l.displayResult}`;
+      })
+      .join("\n");
+    void navigator.clipboard?.writeText(`${doc.title}\n${text}`).catch(() => {});
+    window.clearTimeout(mnToastTimer);
+    setMnCopyToast(true);
+    mnToastTimer = window.setTimeout(() => setMnCopyToast(false), 1600);
+  }
+
+  function syncMathNoteScroll() {
+    if (mnMirrorRef && mnTextareaRef) {
+      mnMirrorRef.scrollTop = mnTextareaRef.scrollTop;
+      mnMirrorRef.scrollLeft = mnTextareaRef.scrollLeft;
+    }
+  }
 
   // Programmer 64-bit BigInt State
   const [progBase, setProgBase] = createSignal<ProgBase>(10);
@@ -247,7 +367,9 @@ export function CalculatorApp() {
   const [progOp, setProgOp] = createSignal<string | null>(null);
   const [progFresh, setProgFresh] = createSignal<boolean>(true);
 
-  const isWide = createMemo(() => mode() === "scientific" || mode() === "programmer");
+  const isWide = createMemo(
+    () => mode() === "scientific" || mode() === "programmer" || mode() === "math_notes"
+  );
 
   // Persist user prefs
   createEffect(() => {
@@ -268,34 +390,35 @@ export function CalculatorApp() {
 
   let lastSentSizeKey = "";
 
-  function requestWindowSize(w: number, h: number): Promise<void> {
+  function requestWindowSize(w: number, h: number, shiftX = 0): Promise<void> {
     const key = `${w}x${h}`;
     if (!IS_TAURI || key === lastSentSizeKey) return Promise.resolve();
     lastSentSizeKey = key;
-    return invoke("resize_mini_window", { width: w, height: h, shiftX: 0 })
+    return invoke("resize_mini_window", { width: w, height: h, shiftX })
       .then(() => {})
       .catch(() => {});
   }
 
-  // Zero-flicker sidebar glide: anchor left edge (shiftX = 0) so WebView2's (0,0) frame never jumps!
+  // Expand sidebar to the LEFT: shift window left by 218px while .calc-main stays pinned on the right!
   function toggleSidebar(next?: boolean) {
     const target = next ?? !sidebarOpen();
     if (target === sidebarOpen()) return;
     window.clearTimeout(sidebarCloseTimer);
     setSidebarOpen(target);
+    const convActive =
+      convertMode() && mode() !== "programmer" && mode() !== "math_notes";
 
     if (target) {
-      // 1) Allocate invisible transparent runway on the RIGHT (0px movement of left edge -> zero flash!)
-      const [w, h] = computeWindowSize(mode(), true, convertMode() && mode() !== "programmer");
+      const [w, h] = computeWindowSize(mode(), true, convActive);
       setWindowHasSidebarSpace(true);
-      void requestWindowSize(w, h).finally(() => {
+      void requestWindowSize(w, h, -218).finally(() => {
         requestAnimationFrame(() => setSidebarVisualOpen(true));
       });
     } else {
-      // 1) Smoothly glide sidebar shut (218px -> 0) inside the already-sized transparent window
       setSidebarVisualOpen(false);
-      // 2) Once closed at (0, 0), trim invisible right runway with zero movement -> zero flash!
       sidebarCloseTimer = window.setTimeout(() => {
+        const [w, h] = computeWindowSize(mode(), false, convActive);
+        void requestWindowSize(w, h, 218);
         setWindowHasSidebarSpace(false);
       }, 235);
     }
@@ -306,6 +429,9 @@ export function CalculatorApp() {
     if (m === "programmer") {
       return [520 + sidebarW, 494];
     }
+    if (m === "math_notes") {
+      return [540 + sidebarW, 520];
+    }
     const baseW = m === "scientific" ? 580 : 244;
     const baseH = conv ? 464 : 440;
     return [baseW + sidebarW, baseH];
@@ -314,9 +440,9 @@ export function CalculatorApp() {
   createEffect(() => {
     const m = mode();
     const sb = windowHasSidebarSpace();
-    const conv = convertMode() && m !== "programmer";
+    const conv = convertMode() && m !== "programmer" && m !== "math_notes";
     const [w, h] = computeWindowSize(m, sb, conv);
-    void requestWindowSize(w, h);
+    void requestWindowSize(w, h, 0);
   });
 
   function pushHistory(expr: string, rawValue: number) {
@@ -660,11 +786,25 @@ export function CalculatorApp() {
   const convertedOutputText = createMemo(() => {
     if (hasError()) return "Không xác định";
     const srcVal = currentNumber();
+    const fx = currencyState().rates;
     const converted =
       activeConvertRow() === "from"
-        ? convertUnitValue(srcVal, catId(), fromUnitDef().id, toUnitDef().id)
-        : convertUnitValue(srcVal, catId(), toUnitDef().id, fromUnitDef().id);
+        ? convertUnitValue(srcVal, catId(), fromUnitDef().id, toUnitDef().id, fx)
+        : convertUnitValue(srcVal, catId(), toUnitDef().id, fromUnitDef().id, fx);
     return formatCalcNumber(converted, 10);
+  });
+
+  const currencyRateLabel = createMemo(() => {
+    if (catId() !== "currency") return "";
+    const unitRate = convertUnitValue(
+      1,
+      "currency",
+      fromUnitDef().id,
+      toUnitDef().id,
+      currencyState().rates
+    );
+    if (!Number.isFinite(unitRate)) return "";
+    return `1 ${fromUnitDef().short} ≈ ${formatCalcNumber(unitRate, 6)} ${toUnitDef().short}`;
   });
 
   function selectCategory(id: string) {
@@ -686,10 +826,11 @@ export function CalculatorApp() {
   function focusConvertRow(row: "from" | "to") {
     if (activeConvertRow() === row) return;
     const srcVal = currentNumber();
+    const fx = currencyState().rates;
     const converted =
       activeConvertRow() === "from"
-        ? convertUnitValue(srcVal, catId(), fromUnitDef().id, toUnitDef().id)
-        : convertUnitValue(srcVal, catId(), toUnitDef().id, fromUnitDef().id);
+        ? convertUnitValue(srcVal, catId(), fromUnitDef().id, toUnitDef().id, fx)
+        : convertUnitValue(srcVal, catId(), toUnitDef().id, fromUnitDef().id, fx);
     setActiveConvertRow(row);
     if (Number.isFinite(converted)) {
       setBuffer(String(cleanFloat(converted)));
@@ -823,7 +964,7 @@ export function CalculatorApp() {
 
   function switchMode(next: CalcMode) {
     setMode(next);
-    if (next === "programmer") {
+    if (next === "programmer" || next === "math_notes") {
       setConvertMode(false);
     }
     setMenuOpen(false);
@@ -839,7 +980,7 @@ export function CalculatorApp() {
   }
 
   function toggleConvert() {
-    if (mode() === "programmer") return;
+    if (mode() === "programmer" || mode() === "math_notes") return;
     setConvertMode(!convertMode());
     setMenuOpen(false);
   }
@@ -847,6 +988,7 @@ export function CalculatorApp() {
   onMount(() => {
     document.title = "Máy tính";
     stageRef?.focus();
+    void fetchLiveCurrencyRates().then((next) => setCurrencyState(next));
 
     const extractDigit = (e: KeyboardEvent): string | null => {
       if (e.ctrlKey || e.metaKey || e.altKey) return null;
@@ -876,14 +1018,35 @@ export function CalculatorApp() {
         switchMode("programmer");
         return;
       }
-      if (ctrl && (e.key === "r" || e.key === "R" || e.code === "KeyR")) {
+      if (ctrl && (e.key === "4" || e.code === "Digit4")) {
         e.preventDefault();
-        if (mode() !== "programmer") toggleRpn();
+        switchMode("math_notes");
         return;
       }
       if (ctrl && (e.key === "h" || e.key === "H" || e.code === "KeyH")) {
         e.preventDefault();
         toggleSidebar();
+        return;
+      }
+
+      // Let native typing & Vietnamese IME work freely in Math Notes / inputs
+      const targetEl = e.target as HTMLElement | null;
+      const isEditable =
+        mode() === "math_notes" ||
+        targetEl?.tagName === "INPUT" ||
+        targetEl?.tagName === "TEXTAREA";
+      if (isEditable) {
+        if (e.key === "Escape" && (menuOpen() || pickerOpen())) {
+          e.preventDefault();
+          setMenuOpen(false);
+          setPickerOpen(null);
+        }
+        return;
+      }
+
+      if (ctrl && (e.key === "r" || e.key === "R" || e.code === "KeyR")) {
+        e.preventDefault();
+        if (mode() !== "programmer") toggleRpn();
         return;
       }
       if (ctrl && (e.key === "c" || e.key === "C" || e.code === "KeyC")) {
@@ -996,6 +1159,7 @@ export function CalculatorApp() {
     window.addEventListener("keydown", onKeyDown, true);
     onCleanup(() => {
       window.clearTimeout(sidebarCloseTimer);
+      window.clearTimeout(mnToastTimer);
       window.removeEventListener("keydown", onKeyDown, true);
     });
   });
@@ -1062,19 +1226,21 @@ export function CalculatorApp() {
       tabIndex={0}
       class="calc-stage"
       onMouseDown={(e) => {
+        const t = e.target as HTMLElement;
+        if (t.closest("input") || t.closest("textarea")) return;
         // Prevent buttons from stealing focus while keeping keyboard input active
-        if ((e.target as HTMLElement).closest("button")) {
+        if (t.closest("button")) {
           e.preventDefault();
         }
-        stageRef?.focus();
+        if (mode() !== "math_notes") stageRef?.focus();
       }}
     >
       <div
         class={`calc-shell ${isWide() ? "is-wide" : ""} ${
           mode() === "scientific" ? "is-scientific" : ""
         } ${mode() === "programmer" ? "is-programmer" : ""} ${
-          sidebarVisualOpen() ? "has-sidebar" : ""
-        }`}
+          mode() === "math_notes" ? "is-math-notes" : ""
+        } ${sidebarVisualOpen() ? "has-sidebar" : ""}`}
       >
         <TrafficLights />
 
@@ -1090,36 +1256,70 @@ export function CalculatorApp() {
                 <SidebarToggleIcon />
               </button>
             </div>
-            <div class="calc-history-list">
-              <Show
-                when={history().length > 0}
-                fallback={<div class="calc-history-empty">{tr("Chưa có lịch sử", "No History")}</div>}
-              >
-                <For each={history()}>
-                  {(item) => (
-                    <button
-                      class="calc-history-item"
-                      onClick={() => {
-                        if (mode() === "programmer") {
-                          setProgVal(maskWord(BigInt(Math.trunc(item.rawValue)), progBits()));
-                          setProgFresh(true);
-                        } else {
-                          setNumericResult(item.rawValue);
-                          setLastExpr(item.expr);
-                        }
-                      }}
+            <Show
+              when={mode() === "math_notes"}
+              fallback={
+                <>
+                  <div class="calc-history-list">
+                    <Show
+                      when={history().length > 0}
+                      fallback={
+                        <div class="calc-history-empty">{tr("Chưa có lịch sử", "No History")}</div>
+                      }
                     >
-                      <span class="calc-history-expr">{item.expr}</span>
-                      <span class="calc-history-res">{item.result}</span>
+                      <For each={history()}>
+                        {(item) => (
+                          <button
+                            class="calc-history-item"
+                            onClick={() => {
+                              if (mode() === "programmer") {
+                                setProgVal(maskWord(BigInt(Math.trunc(item.rawValue)), progBits()));
+                                setProgFresh(true);
+                              } else {
+                                setNumericResult(item.rawValue);
+                                setLastExpr(item.expr);
+                              }
+                            }}
+                          >
+                            <span class="calc-history-expr">{item.expr}</span>
+                            <span class="calc-history-res">{item.result}</span>
+                          </button>
+                        )}
+                      </For>
+                    </Show>
+                  </div>
+                  <Show when={history().length > 0}>
+                    <div class="calc-sidebar-footer">
+                      <button class="calc-clear-history-btn" onClick={clearHistory}>
+                        {tr("Xóa lịch sử", "Clear History")}
+                      </button>
+                    </div>
+                  </Show>
+                </>
+              }
+            >
+              <div class="mn-sidebar-list">
+                <For each={mathNotes()}>
+                  {(doc) => (
+                    <button
+                      class={`mn-sidebar-item ${activeMathNote()?.id === doc.id ? "is-active" : ""}`}
+                      onClick={() => setActiveMathNoteId(doc.id)}
+                    >
+                      <span class="mn-sidebar-title">{doc.title.trim() || "Ghi chú mới"}</span>
+                      <span
+                        class="mn-sidebar-del"
+                        title="Xóa ghi chú"
+                        onClick={(e) => deleteMathNote(doc.id, e)}
+                      >
+                        ×
+                      </span>
                     </button>
                   )}
                 </For>
-              </Show>
-            </div>
-            <Show when={history().length > 0}>
-              <div class="calc-sidebar-footer">
-                <button class="calc-clear-history-btn" onClick={clearHistory}>
-                  {tr("Xóa lịch sử", "Clear History")}
+              </div>
+              <div class="mn-sidebar-footer">
+                <button class="calc-clear-history-btn" onClick={createNewMathNote}>
+                  + {tr("Ghi chú mới", "New Note")}
                 </button>
               </div>
             </Show>
@@ -1199,11 +1399,11 @@ export function CalculatorApp() {
 
             <button
               class="calc-menu-item"
-              disabled={mode() === "programmer"}
+              disabled={mode() === "programmer" || mode() === "math_notes"}
               onClick={toggleConvert}
             >
               <span class="calc-menu-check">
-                <Show when={convertMode() && mode() !== "programmer"}>
+                <Show when={convertMode() && mode() !== "programmer" && mode() !== "math_notes"}>
                   <CheckIcon />
                 </Show>
               </span>
@@ -1212,11 +1412,11 @@ export function CalculatorApp() {
 
             <button
               class="calc-menu-item"
-              disabled={mode() === "programmer"}
+              disabled={mode() === "programmer" || mode() === "math_notes"}
               onClick={toggleRpn}
             >
               <span class="calc-menu-check">
-                <Show when={rpnMode() && mode() !== "programmer"}>
+                <Show when={rpnMode() && mode() !== "programmer" && mode() !== "math_notes"}>
                   <CheckIcon />
                 </Show>
               </span>
@@ -1226,9 +1426,14 @@ export function CalculatorApp() {
 
             <div class="calc-menu-divider" />
 
-            <button class="calc-menu-item" disabled>
-              <span class="calc-menu-check" />
-              <span class="calc-menu-label">{tr("Ghi chú toán học...", "Math Notes...")}</span>
+            <button class="calc-menu-item" onClick={() => switchMode("math_notes")}>
+              <span class="calc-menu-check">
+                <Show when={mode() === "math_notes"}>
+                  <CheckIcon />
+                </Show>
+              </span>
+              <span class="calc-menu-label">{tr("Ghi chú toán học", "Math Notes")}</span>
+              <span class="calc-menu-shortcut">Ctrl+4</span>
             </button>
           </div>
         </Show>
@@ -1370,8 +1575,91 @@ export function CalculatorApp() {
           </div>
         </Show>
 
+        {/* ===================== MATH NOTES VIEW ===================== */}
+        <Show when={mode() === "math_notes" && activeMathNote()}>
+          {(doc) => (
+            <div class="mn-pane">
+              <div class="mn-header">
+                <input
+                  class="mn-title-input"
+                  value={doc().title}
+                  placeholder="Tiêu đề bảng tính..."
+                  onInput={(e) => updateActiveMathNote({ title: e.currentTarget.value })}
+                />
+                <div class="mn-header-actions">
+                  <button class="mn-tool-btn" onClick={copyMathNoteWithResults}>
+                    {mnCopyToast() ? "Đã chép ✓" : "Chép kết quả"}
+                  </button>
+                  <button
+                    class="mn-tool-btn"
+                    onClick={() => updateActiveMathNote({ content: "" })}
+                  >
+                    Xóa trắng
+                  </button>
+                  <button class="mn-tool-btn is-accent" onClick={createNewMathNote}>
+                    + Mới
+                  </button>
+                </div>
+              </div>
+
+              <div class="mn-editor-wrap">
+                <div class="mn-mirror" ref={mnMirrorRef} aria-hidden="true">
+                  <For each={mathEval().lines}>
+                    {(line) => (
+                      <div class="mn-mirror-line">
+                        <span class="mn-mirror-raw">{line.raw || " "}</span>
+                        <Show when={line.displayResult}>
+                          <span class={`mn-ans ${line.isError ? "is-err" : ""}`}>
+                            {` ${line.displayResult}`}
+                          </span>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
+                <textarea
+                  ref={mnTextareaRef}
+                  class="mn-textarea"
+                  spellcheck={false}
+                  placeholder="Nhập phép toán, biến (x = 5), phần trăm (200 - 15%), chuyển đổi (100 USD to VND), hoặc sum ="
+                  value={doc().content}
+                  onInput={(e) => {
+                    updateActiveMathNote({ content: e.currentTarget.value });
+                    syncMathNoteScroll();
+                  }}
+                  onScroll={syncMathNoteScroll}
+                />
+              </div>
+
+              <div class="mn-footer">
+                <div class="mn-vars">
+                  <Show
+                    when={mathEval().vars.length > 0}
+                    fallback={
+                      <span class="mn-hint">
+                        Hỗ trợ: <code>x = 10</code>, <code>100 USD to VND</code>, <code>200 + 15%</code>, <code>sum</code>, <code>sqrt(9)</code>
+                      </span>
+                    }
+                  >
+                    <For each={mathEval().vars.slice(0, 6)}>
+                      {(v) => (
+                        <span class="mn-var-chip">
+                          {v.name} = {v.formatted}
+                        </span>
+                      )}
+                    </For>
+                  </Show>
+                </div>
+                <span class="mn-fx-tag">
+                  {currencyState().isLive ? "Tỷ giá trực tuyến" : "Tỷ giá mặc định"}
+                </span>
+              </div>
+            </div>
+          )}
+        </Show>
+
         {/* ===================== BASIC & SCIENTIFIC VIEW ===================== */}
-        <Show when={mode() !== "programmer"}>
+        <Show when={mode() !== "programmer" && mode() !== "math_notes"}>
           {/* Display: Convert Mode vs Standard/RPN Mode */}
           <Show
             when={convertMode()}
@@ -1407,10 +1695,23 @@ export function CalculatorApp() {
                   onClick={() => setPickerOpen(pickerOpen() === "cat" ? null : "cat")}
                 >
                   <span>{currentCategory().name}</span>
+                  <ChevronDownIcon />
                 </button>
-                <Show when={mode() === "scientific" && angleUnit() === "rad"}>
-                  <span style={{ "font-size": "11.5px", color: "rgba(235,235,245,0.45)" }}>
-                    Rad
+                <Show
+                  when={catId() === "currency" && currencyRateLabel()}
+                  fallback={
+                    <Show when={mode() === "scientific" && angleUnit() === "rad"}>
+                      <span style={{ "font-size": "11.5px", color: "rgba(235,235,245,0.45)" }}>
+                        Rad
+                      </span>
+                    </Show>
+                  }
+                >
+                  <span
+                    class="calc-rate-badge"
+                    title={currencyState().isLive ? "Tỷ giá trực tuyến" : "Tỷ giá tham khảo mặc định"}
+                  >
+                    {currencyRateLabel()}
                   </span>
                 </Show>
 

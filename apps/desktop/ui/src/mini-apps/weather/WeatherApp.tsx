@@ -167,6 +167,25 @@ function WindCompassSvg(props: { speed: number; unit: string; deg: number }) {
   );
 }
 
+// Deterministic parallax cloud banks for Cloudy / Partly Cloudy / Fog themes
+const CLOUD_BANKS = [
+  { depth: "far", topPct: -4, widthPct: 58, heightPx: 120, durSec: 46, delaySec: -6, opacity: 0.30 },
+  { depth: "far", topPct: 16, widthPct: 48, heightPx: 96, durSec: 54, delaySec: -28, opacity: 0.24 },
+  { depth: "mid", topPct: 4, widthPct: 62, heightPx: 138, durSec: 34, delaySec: -14, opacity: 0.34 },
+  { depth: "mid", topPct: 28, widthPct: 52, heightPx: 112, durSec: 38, delaySec: -24, opacity: 0.26 },
+  { depth: "near", topPct: 10, widthPct: 66, heightPx: 148, durSec: 26, delaySec: -9, opacity: 0.38 },
+  { depth: "near", topPct: 42, widthPct: 58, heightPx: 126, durSec: 30, delaySec: -19, opacity: 0.28 },
+  { depth: "mid", topPct: 58, widthPct: 64, heightPx: 132, durSec: 42, delaySec: -3, opacity: 0.22 },
+  { depth: "far", topPct: 72, widthPct: 54, heightPx: 110, durSec: 50, delaySec: -31, opacity: 0.20 },
+] as const;
+
+const FOG_BANDS = [
+  { topPct: 12, heightPx: 120, durSec: 28, delaySec: -4, opacity: 0.30 },
+  { topPct: 34, heightPx: 140, durSec: 36, delaySec: -18, opacity: 0.28 },
+  { topPct: 56, heightPx: 130, durSec: 32, delaySec: -10, opacity: 0.26 },
+  { topPct: 76, heightPx: 150, durSec: 40, delaySec: -22, opacity: 0.32 },
+] as const;
+
 // Deterministic multi-depth raindrop particles (Apple Weather-style subtle falling streaks)
 const RAIN_DROPS = Array.from({ length: 28 }, (_, i) => {
   const depth = i % 3; // 0 = far, 1 = mid, 2 = near
@@ -484,6 +503,63 @@ export function WeatherApp() {
           </Show>
           <Show when={activeWeather()?.condition !== "clear"}>
             <div class="wx-cloud-canopy" />
+          </Show>
+          <Show
+            when={
+              activeWeather()?.condition === "cloudy" ||
+              activeWeather()?.condition === "partly_cloudy"
+            }
+          >
+            <div class="wx-clouds-stage">
+              <Show when={activeWeather()?.condition === "cloudy"}>
+                <div class="wx-cloud-veil" />
+              </Show>
+              <For
+                each={
+                  activeWeather()?.condition === "cloudy"
+                    ? CLOUD_BANKS
+                    : CLOUD_BANKS.slice(0, 5)
+                }
+              >
+                {(c) => (
+                  <span
+                    class={`wx-cloud-bank is-${c.depth} ${
+                      activeWeather()?.condition === "partly_cloudy" ? "is-light" : ""
+                    }`}
+                    style={{
+                      top: `${c.topPct}%`,
+                      width: `${c.widthPct}%`,
+                      height: `${c.heightPx}px`,
+                      "--cloud-dur": `${c.durSec}s`,
+                      "--cloud-delay": `${c.delaySec}s`,
+                      "--cloud-op": String(
+                        activeWeather()?.condition === "partly_cloudy"
+                          ? (c.opacity * 0.72).toFixed(2)
+                          : c.opacity
+                      ),
+                    }}
+                  />
+                )}
+              </For>
+            </div>
+          </Show>
+          <Show when={activeWeather()?.condition === "fog"}>
+            <div class="wx-clouds-stage">
+              <For each={FOG_BANDS}>
+                {(f) => (
+                  <span
+                    class="wx-fog-band"
+                    style={{
+                      top: `${f.topPct}%`,
+                      height: `${f.heightPx}px`,
+                      "--fog-dur": `${f.durSec}s`,
+                      "--fog-delay": `${f.delaySec}s`,
+                      "--fog-op": String(f.opacity),
+                    }}
+                  />
+                )}
+              </For>
+            </div>
           </Show>
           <Show
             when={

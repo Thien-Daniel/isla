@@ -84,7 +84,7 @@ export type SystemHudEventPayload =
   | { kind: "language"; code: string; name: string }
   | { kind: "arrow_key"; direction: ArrowDirection; win_snap?: boolean; snap_zone?: WindowSnapZone | null }
   | { kind: "session_welcome"; reason: "startup" | "unlock" | "lock" }
-  | { kind: "overlay_mode"; mode: "none" | "full_screen" | "gaming" };
+  | { kind: "overlay_mode"; mode: "none" | "full_screen" | "gaming"; silent?: boolean };
 
 export type NotchVisualState =
   | "squish"

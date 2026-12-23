@@ -330,6 +330,90 @@
   to { transform: translateX(18px); }
 }
 
+.wx-clouds-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wx-cloud-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 80% 45% at 50% 10%, rgba(226, 236, 248, 0.16) 0%, transparent 72%),
+    linear-gradient(180deg, rgba(20, 32, 48, 0.18) 0%, transparent 45%, rgba(20, 32, 48, 0.12) 100%);
+  animation: wxCloudDrift 28s ease-in-out infinite alternate;
+}
+
+.wx-cloud-bank {
+  position: absolute;
+  left: -72%;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 38% 66% at 28% 58%, rgba(255, 255, 255, 0.85) 0%, transparent 74%),
+    radial-gradient(ellipse 46% 78% at 52% 44%, rgba(242, 247, 252, 0.92) 0%, transparent 72%),
+    radial-gradient(ellipse 36% 62% at 76% 62%, rgba(226, 235, 245, 0.78) 0%, transparent 74%);
+  filter: blur(20px);
+  opacity: var(--cloud-op, 0.3);
+  will-change: transform;
+  animation: wxCloudPass var(--cloud-dur, 36s) linear var(--cloud-delay, 0s) infinite;
+}
+
+.wx-cloud-bank.is-far {
+  filter: blur(28px);
+}
+
+.wx-cloud-bank.is-near {
+  filter: blur(16px);
+}
+
+.wx-cloud-bank.is-light {
+  background:
+    radial-gradient(ellipse 38% 64% at 28% 56%, rgba(255, 255, 255, 0.92) 0%, transparent 74%),
+    radial-gradient(ellipse 46% 74% at 52% 46%, rgba(255, 252, 245, 0.95) 0%, transparent 72%),
+    radial-gradient(ellipse 36% 60% at 76% 60%, rgba(240, 248, 255, 0.82) 0%, transparent 74%);
+}
+
+.theme-night .wx-cloud-bank,
+.theme-dusk .wx-cloud-bank {
+  background:
+    radial-gradient(ellipse 38% 66% at 28% 58%, rgba(140, 162, 194, 0.42) 0%, transparent 74%),
+    radial-gradient(ellipse 46% 78% at 52% 44%, rgba(112, 134, 168, 0.48) 0%, transparent 72%),
+    radial-gradient(ellipse 36% 62% at 76% 62%, rgba(92, 114, 148, 0.38) 0%, transparent 74%);
+}
+
+.theme-sunset .wx-cloud-bank,
+.theme-dawn .wx-cloud-bank {
+  background:
+    radial-gradient(ellipse 38% 66% at 28% 58%, rgba(255, 214, 184, 0.62) 0%, transparent 74%),
+    radial-gradient(ellipse 46% 78% at 52% 44%, rgba(248, 198, 174, 0.56) 0%, transparent 72%),
+    radial-gradient(ellipse 36% 62% at 76% 62%, rgba(212, 172, 186, 0.48) 0%, transparent 74%);
+}
+
+@keyframes wxCloudPass {
+  from { transform: translate3d(-10%, 0, 0); }
+  to { transform: translate3d(280%, 0, 0); }
+}
+
+.wx-fog-band {
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  background:
+    radial-gradient(ellipse 55% 60% at 30% 50%, rgba(232, 240, 248, 0.52) 0%, transparent 74%),
+    radial-gradient(ellipse 55% 60% at 72% 50%, rgba(218, 228, 238, 0.45) 0%, transparent 74%);
+  filter: blur(26px);
+  opacity: var(--fog-op, 0.28);
+  will-change: transform;
+  animation: wxFogDrift var(--fog-dur, 32s) ease-in-out var(--fog-delay, 0s) infinite alternate;
+}
+
+@keyframes wxFogDrift {
+  from { transform: translate3d(-6%, 0, 0); }
+  to { transform: translate3d(6%, 0, 0); }
+}
+
 .wx-sun-halo {
   position: absolute;
   top: -70px;

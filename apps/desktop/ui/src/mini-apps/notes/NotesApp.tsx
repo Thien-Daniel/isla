@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onMount } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { tr } from "../../i18n";
 import "./notes.css";
@@ -19,6 +19,7 @@ interface NoteItem {
   body: string;
   updatedAt: number;
   deleted?: boolean;
+  pinned?: boolean;
 }
 
 function loadFolders(): NoteFolder[] {
@@ -137,10 +138,22 @@ export function NotesApp() {
   const [sidebarOpen, setSidebarOpen] = createSignal<boolean>(true);
   const [searchOpen, setSearchOpen] = createSignal<boolean>(false);
   const [searchQuery, setSearchQuery] = createSignal<string>("");
-  const [moreMenuOpen, setMoreMenuOpen] = createSignal<boolean>(false);
+  const [openPopover, setOpenPopover] = createSignal<null | "list" | "editor" | "share">(null);
+  const [sortBy, setSortBy] = createSignal<"updated" | "title">("updated");
+  const [toastMsg, setToastMsg] = createSignal<string | null>(null);
+  const [renameFolderOpen, setRenameFolderOpen] = createSignal<boolean>(false);
+  const [renameFolderDraft, setRenameFolderDraft] = createSignal<string>("");
+  let toastTimer: number | undefined;
+
+  function showToast(msg: string) {
+    window.clearTimeout(toastTimer);
+    setToastMsg(msg);
+    toastTimer = window.setTimeout(() => setToastMsg(null), 1800);
+  }
 
   onMount(() => {
     document.title = "Ghi chú";
+    onCleanup(() => window.clearTimeout(toastTimer));
   });
 
   function persistNotes(next: NoteItem[]) {
@@ -173,7 +186,13 @@ export function NotesApp() {
         }
         return true;
       })
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+      .sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        if (sortBy() === "title") {
+          return (a.title || "Ghi chú mới").localeCompare(b.title || "Ghi chú mới", "vi");
+        }
+        return b.updatedAt - a.updatedAt;
+      });
   });
 
   const activeNote = createMemo(
@@ -213,6 +232,76 @@ export function NotesApp() {
     persistNotes([item, ...notes()]);
     if (selectedFolder() === "deleted") setSelectedFolder("all");
     setActiveNoteId(item.id);
+    setOpenPopover(null);
+  }
+
+  function renameCurrentFolder(e: Event) {
+    e.preventDefault();
+    const fid = selectedFolder();
+    const name = renameFolderDraft().trim();
+    if (!name || fid === "all" || fid === "deleted") return;
+    persistFolders(folders().map((f) => (f.id === fid ? { ...f, name } : f)));
+    setRenameFolderOpen(false);
+    showToast("Đã đổi tên thư mục");
+  }
+
+  function deleteCurrentFolder() {
+    const fid = selectedFolder();
+    if (fid === "all" || fid === "deleted" || folders().length <= 1) return;
+    const remaining = folders().filter((f) => f.id !== fid);
+    const fallbackId = remaining[0].id;
+    persistNotes(
+      notes().map((n) => (n.folderId === fid ? { ...n, folderId: fallbackId, deleted: true } : n))
+    );
+    persistFolders(remaining);
+    setSelectedFolder("all");
+    setOpenPopover(null);
+    showToast("Đã xóa thư mục");
+  }
+
+  function emptyDeleted() {
+    persistNotes(notes().filter((n) => !n.deleted));
+    setOpenPopover(null);
+    showToast("Đã dọn sạch Đã xóa gần đây");
+  }
+
+  function togglePinActive() {
+    const cur = activeNote();
+    if (!cur) return;
+    persistNotes(
+      notes().map((n) => (n.id === cur.id ? { ...n, pinned: !n.pinned } : n))
+    );
+    setOpenPopover(null);
+    showToast(cur.pinned ? "Đã bỏ ghim ghi chú" : "Đã ghim ghi chú");
+  }
+
+  function duplicateActive() {
+    const cur = activeNote();
+    if (!cur) return;
+    const copy: NoteItem = {
+      ...cur,
+      id: `note-${Date.now()}`,
+      title: `${cur.title || "Ghi chú mới"} (bản sao)`,
+      updatedAt: Date.now(),
+      pinned: false,
+      deleted: false,
+    };
+    persistNotes([copy, ...notes()]);
+    setActiveNoteId(copy.id);
+    setOpenPopover(null);
+    showToast("Đã nhân bản ghi chú");
+  }
+
+  function moveActiveToFolder(folderId: string) {
+    const cur = activeNote();
+    if (!cur) return;
+    persistNotes(
+      notes().map((n) =>
+        n.id === cur.id ? { ...n, folderId, deleted: false, updatedAt: Date.now() } : n
+      )
+    );
+    setOpenPopover(null);
+    showToast(`Đã chuyển đến ${folderNameById(folderId)}`);
   }
 
   function updateActive(patch: Partial<NoteItem>) {
@@ -231,20 +320,84 @@ export function NotesApp() {
     } else {
       persistNotes(notes().map((n) => (n.id === cur.id ? { ...n, deleted: true } : n)));
     }
-    setMoreMenuOpen(false);
+    setOpenPopover(null);
   }
 
   function restoreActive() {
     const cur = activeNote();
     if (!cur || !cur.deleted) return;
     persistNotes(notes().map((n) => (n.id === cur.id ? { ...n, deleted: false } : n)));
-    setMoreMenuOpen(false);
+    setOpenPopover(null);
+  }
+
+  async function writeClipboard(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return ok;
+      } catch {
+        return false;
+      }
+    }
   }
 
   function copyNoteText() {
     const cur = activeNote();
     if (!cur) return;
-    void navigator.clipboard?.writeText(`${cur.title}\n\n${cur.body}`).catch(() => {});
+    void writeClipboard(`${cur.title}\n\n${cur.body}`).then((ok) =>
+      showToast(ok ? "Đã sao chép nội dung" : "Không thể sao chép")
+    );
+    setOpenPopover(null);
+  }
+
+  function copyNoteMarkdown() {
+    const cur = activeNote();
+    if (!cur) return;
+    void writeClipboard(`# ${cur.title || "Ghi chú mới"}\n\n${cur.body}`).then((ok) =>
+      showToast(ok ? "Đã sao chép Markdown" : "Không thể sao chép")
+    );
+    setOpenPopover(null);
+  }
+
+  function downloadNoteFile(ext: "txt" | "md") {
+    const cur = activeNote();
+    if (!cur) return;
+    const rawTitle = (cur.title || "ghi-chu").trim();
+    const safeName = rawTitle.replace(/[\\/:*?"<>|]/g, "-").slice(0, 60) || "ghi-chu";
+    const content = ext === "md" ? `# ${rawTitle}\n\n${cur.body}` : `${rawTitle}\n\n${cur.body}`;
+    const blob = new Blob([content], {
+      type: ext === "md" ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${safeName}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setOpenPopover(null);
+    showToast(`Đã tải xuống ${safeName}.${ext}`);
+  }
+
+  function shareNoteEmail() {
+    const cur = activeNote();
+    if (!cur) return;
+    const subject = encodeURIComponent(cur.title || "Ghi chú từ iSla");
+    const body = encodeURIComponent(cur.body || "");
+    window.open(`mailto:?subject=${subject}&body=${body}`, "_blank");
+    setOpenPopover(null);
+    showToast("Đã mở trình gửi Email");
   }
 
   function closeWin() {
@@ -265,6 +418,9 @@ export function NotesApp() {
 
   return (
     <div class="notes-shell">
+      <Show when={openPopover() !== null}>
+        <div class="notes-popover-backdrop" onClick={() => setOpenPopover(null)} />
+      </Show>
       {/* Column 1: Folders Sidebar (Image 2 1:1) */}
       <aside class={`notes-col-folders ${sidebarOpen() ? "" : "is-hidden"}`}>
         <div class="notes-col-hdr" onMouseDown={startDrag}>
@@ -354,14 +510,89 @@ export function NotesApp() {
               </div>
             </div>
           </div>
-          <button
-            class="notes-glass-btn"
-            title={tr("Tùy chọn", "Options")}
-            onClick={() => setMoreMenuOpen(!moreMenuOpen())}
-          >
-            •••
-          </button>
+          <div class="notes-menu-anchor">
+            <button
+              class="notes-glass-btn"
+              title={tr("Tùy chọn", "Options")}
+              onClick={() => setOpenPopover(openPopover() === "list" ? null : "list")}
+            >
+              •••
+            </button>
+            <Show when={openPopover() === "list"}>
+              <div class="notes-popover">
+                <button class="notes-popover-item" onClick={createNewNote}>
+                  Ghi chú mới
+                </button>
+                <div class="notes-popover-sep" />
+                <button
+                  class="notes-popover-item"
+                  onClick={() => {
+                    setSortBy("updated");
+                    setOpenPopover(null);
+                  }}
+                >
+                  <span>Sắp xếp theo ngày sửa</span>
+                  <Show when={sortBy() === "updated"}><span>✓</span></Show>
+                </button>
+                <button
+                  class="notes-popover-item"
+                  onClick={() => {
+                    setSortBy("title");
+                    setOpenPopover(null);
+                  }}
+                >
+                  <span>Sắp xếp theo tiêu đề</span>
+                  <Show when={sortBy() === "title"}><span>✓</span></Show>
+                </button>
+                <Show when={selectedFolder() !== "all" && selectedFolder() !== "deleted"}>
+                  <div class="notes-popover-sep" />
+                  <button
+                    class="notes-popover-item"
+                    onClick={() => {
+                      const f = folders().find((x) => x.id === selectedFolder());
+                      setRenameFolderDraft(f?.name ?? "");
+                      setRenameFolderOpen(true);
+                      setOpenPopover(null);
+                    }}
+                  >
+                    Đổi tên thư mục
+                  </button>
+                  <Show when={folders().length > 1}>
+                    <button class="notes-popover-item is-danger" onClick={deleteCurrentFolder}>
+                      Xóa thư mục
+                    </button>
+                  </Show>
+                </Show>
+                <Show when={selectedFolder() === "deleted" && deletedCount() > 0}>
+                  <div class="notes-popover-sep" />
+                  <button class="notes-popover-item is-danger" onClick={emptyDeleted}>
+                    Dọn sạch Đã xóa gần đây
+                  </button>
+                </Show>
+              </div>
+            </Show>
+          </div>
         </div>
+
+        <Show when={renameFolderOpen()}>
+          <form class="notes-rename-bar" onSubmit={renameCurrentFolder}>
+            <input
+              class="notes-search-input"
+              value={renameFolderDraft()}
+              onInput={(e) => setRenameFolderDraft(e.currentTarget.value)}
+              placeholder="Tên thư mục..."
+              autofocus
+            />
+            <button type="submit" class="notes-rename-btn">Lưu</button>
+            <button
+              type="button"
+              class="notes-rename-btn is-muted"
+              onClick={() => setRenameFolderOpen(false)}
+            >
+              Hủy
+            </button>
+          </form>
+        </Show>
 
         <div class="notes-group-hdr">{tr("Hôm nay", "Today")}</div>
 
@@ -372,7 +603,12 @@ export function NotesApp() {
                 class={`notes-card ${activeNote()?.id === n.id ? "is-selected" : ""}`}
                 onClick={() => setActiveNoteId(n.id)}
               >
-                <span class="notes-card-title">{n.title.trim() || "Ghi chú mới"}</span>
+                <span class="notes-card-title">
+                  <Show when={n.pinned}>
+                    <span class="notes-pin-dot" title="Đã ghim">📌 </span>
+                  </Show>
+                  {n.title.trim() || "Ghi chú mới"}
+                </span>
                 <span class="notes-card-snippet">
                   {formatShortTime(n.updatedAt)} &nbsp;
                   {n.body.trim().slice(0, 34) || "Không có văn bản bổ sung"}
@@ -395,17 +631,87 @@ export function NotesApp() {
           </button>
 
           <div class="notes-editor-actions">
-            <div class="notes-glass-pill">
-              <button class="notes-glass-pill-btn" title="Sao chép nội dung" onClick={copyNoteText}>
-                <ShareSvg />
-              </button>
-              <button
-                class="notes-glass-pill-btn"
-                title="Thêm tùy chọn"
-                onClick={() => setMoreMenuOpen(!moreMenuOpen())}
-              >
-                •••
-              </button>
+            <div class="notes-menu-anchor">
+              <div class="notes-glass-pill">
+                <button
+                  class={`notes-glass-pill-btn ${openPopover() === "share" ? "is-active" : ""}`}
+                  title="Chia sẻ / Xuất ghi chú"
+                  onClick={() => setOpenPopover(openPopover() === "share" ? null : "share")}
+                >
+                  <ShareSvg />
+                </button>
+                <button
+                  class={`notes-glass-pill-btn ${openPopover() === "editor" ? "is-active" : ""}`}
+                  title="Thêm tùy chọn"
+                  onClick={() => setOpenPopover(openPopover() === "editor" ? null : "editor")}
+                >
+                  •••
+                </button>
+              </div>
+
+              <Show when={openPopover() === "share"}>
+                <div class="notes-popover is-share">
+                  <button class="notes-popover-item" onClick={copyNoteText}>
+                    Sao chép nội dung
+                  </button>
+                  <button class="notes-popover-item" onClick={copyNoteMarkdown}>
+                    Sao chép Markdown (.md)
+                  </button>
+                  <div class="notes-popover-sep" />
+                  <button class="notes-popover-item" onClick={() => downloadNoteFile("txt")}>
+                    Tải xuống tệp .txt
+                  </button>
+                  <button class="notes-popover-item" onClick={() => downloadNoteFile("md")}>
+                    Tải xuống tệp .md
+                  </button>
+                  <div class="notes-popover-sep" />
+                  <button class="notes-popover-item" onClick={shareNoteEmail}>
+                    Gửi qua Email
+                  </button>
+                </div>
+              </Show>
+
+              <Show when={openPopover() === "editor"}>
+                <div class="notes-popover">
+                  <button class="notes-popover-item" onClick={createNewNote}>
+                    Ghi chú mới
+                  </button>
+                  <Show when={activeNote() && !activeNote()?.deleted}>
+                    <button class="notes-popover-item" onClick={togglePinActive}>
+                      {activeNote()?.pinned ? "Bỏ ghim ghi chú" : "Ghim ghi chú"}
+                    </button>
+                    <button class="notes-popover-item" onClick={duplicateActive}>
+                      Nhân bản ghi chú
+                    </button>
+                  </Show>
+                  <Show when={activeNote() && folders().length > 1}>
+                    <div class="notes-popover-sep" />
+                    <div class="notes-popover-label">Chuyển đến thư mục</div>
+                    <For each={folders().filter((f) => f.id !== activeNote()?.folderId)}>
+                      {(f) => (
+                        <button
+                          class="notes-popover-item"
+                          onClick={() => moveActiveToFolder(f.id)}
+                        >
+                          {f.name}
+                        </button>
+                      )}
+                    </For>
+                  </Show>
+                  <Show when={activeNote()?.deleted}>
+                    <div class="notes-popover-sep" />
+                    <button class="notes-popover-item" onClick={restoreActive}>
+                      Khôi phục ghi chú
+                    </button>
+                  </Show>
+                  <Show when={activeNote()}>
+                    <div class="notes-popover-sep" />
+                    <button class="notes-popover-item is-danger" onClick={deleteOrRestoreActive}>
+                      {activeNote()?.deleted ? "Xóa vĩnh viễn" : "Chuyển vào Đã xóa"}
+                    </button>
+                  </Show>
+                </div>
+              </Show>
             </div>
             <button
               class="notes-glass-btn"
@@ -416,25 +722,6 @@ export function NotesApp() {
             </button>
           </div>
         </div>
-
-        <Show when={moreMenuOpen()}>
-          <div class="notes-popover">
-            <button class="notes-popover-item" onClick={createNewNote}>
-              Ghi chú mới
-            </button>
-            <button class="notes-popover-item" onClick={copyNoteText}>
-              Sao chép văn bản
-            </button>
-            <Show when={activeNote()?.deleted}>
-              <button class="notes-popover-item" onClick={restoreActive}>
-                Khôi phục ghi chú
-              </button>
-            </Show>
-            <button class="notes-popover-item is-danger" onClick={deleteOrRestoreActive}>
-              {activeNote()?.deleted ? "Xóa vĩnh viễn" : "Chuyển vào Đã xóa"}
-            </button>
-          </div>
-        </Show>
 
         <Show when={searchOpen()}>
           <div class="notes-search-inline">
@@ -483,6 +770,10 @@ export function NotesApp() {
               </div>
             </>
           )}
+        </Show>
+
+        <Show when={toastMsg()}>
+          <div class="notes-toast">{toastMsg()}</div>
         </Show>
       </main>
     </div>

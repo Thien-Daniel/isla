@@ -243,6 +243,7 @@ export function NotchShell() {
   // hidden until the ~5.5s handwritten "Welcome to iSla" calligraphy finishes completely.
   const [welcomeBootLocked, setWelcomeBootLocked] = createSignal<boolean>(IS_TAURI);
   const [overlayHiding, setOverlayHiding] = createSignal(false);
+  const [overlayEntering, setOverlayEntering] = createSignal(false);
   // "Co lại rồi dãn ra" (Squish-then-Bloom) flags
   const [squishing, setSquishing] = createSignal(false);
   const [blooming, setBlooming] = createSignal(false);
@@ -267,6 +268,11 @@ export function NotchShell() {
   let privacyToastTimer: number | undefined;
   let hudDismissTimer: number | undefined;
   let overlayHideTimer: number | undefined;
+  let overlayResetTimer: number | undefined;
+  let overlayEnterTimer: number | undefined;
+  let overlayEnterRaf1 = 0;
+  let overlayEnterRaf2 = 0;
+  let overlayFullyHidden = false;
   let dialBlurTimer: number | undefined;
   let dialCollapseTimer: number | undefined;
   let dialZoomRafId = 0;
@@ -459,9 +465,9 @@ export function NotchShell() {
   /**
    * 3-Beat Apple Dynamic Island transition when an outer/adjacent live task turns off
    * while ≥1 other task remains active (e.g., Call ends while Music is playing):
-   * - Beat 1 (210ms): Outer circular bubble sucks into the main island pill (Jelly Goo active).
-   * - Beat 2 (285ms): Entire island retracts smoothly into the base `normal` pill (pass-through).
-   * - Beat 3 (590ms): Island springs smoothly back out to reveal the remaining task(s) in full.
+   * - Beat 1 (140ms): Outer circular bubble sucks into the main island pill (Jelly Goo active).
+   * - Beat 2 (190ms): Entire island retracts smoothly into the base `normal` pill (pass-through).
+   * - Beat 3 (395ms): Island springs smoothly back out to reveal the remaining task(s) in full.
    */
   function triggerTaskDropRetractRebloom(hadSideBubble: boolean) {
     clearMotionTimers();
@@ -476,9 +482,9 @@ export function NotchShell() {
           setStretchingWings(true);
           collapseTimer2 = window.setTimeout(() => {
             setStretchingWings(false);
-          }, 590);
-        }, 285);
-      }, 210);
+          }, 395);
+        }, 190);
+      }, 140);
     } else {
       setCollapsingStage1(true);
       collapseTimer1 = window.setTimeout(() => {
@@ -486,15 +492,15 @@ export function NotchShell() {
         setStretchingWings(true);
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
-        }, 590);
-      }, 285);
+        }, 395);
+      }, 190);
     }
   }
 
   /**
    * Collapses any expanded card:
    * Every popup retracts back to the base `normal` pill first, then re-blooms any
-   * underlying compact live-activity pill/wings cleanly outward (590ms).
+   * underlying compact live-activity pill/wings cleanly outward (395ms).
    */
   function collapseExpanded() {
     const current = expandedTarget();
@@ -524,11 +530,11 @@ export function NotchShell() {
         setStretchingWings(true);
         collapseTimer2 = window.setTimeout(() => {
           setStretchingWings(false);
-        }, 590);
-      }, 295);
+        }, 395);
+      }, 195);
     } else {
       setCollapsingRebound(true);
-      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 610);
+      reboundTimer = window.setTimeout(() => setCollapsingRebound(false), 405);
     }
   }
 
@@ -539,7 +545,7 @@ export function NotchShell() {
    *    `timer_running_right`) blooms straight out of that bubble with liquid goo & inertia!
    * 3. Switching between ANY different expanded modes OR expanding the Main Island when an adjacent
    *    circular bubble is present -> pulls back / absorbs the side bubble into the Normal pill FIRST
-   *    (285ms pass-through), then smoothly springs out into the target banner (700ms)!
+   *    (190ms pass-through), then smoothly springs out into the target banner (465ms)!
    */
   function openExpanded(target: ExpandedOverlay, autoDismissMs?: number) {
     window.clearTimeout(hudDismissTimer);
@@ -582,13 +588,13 @@ export function NotchShell() {
       collapseTimer1 = window.setTimeout(() => {
         setCollapsingStage1(false);
         setBlooming(true);
-        bloomTimer = window.setTimeout(() => setBlooming(false), 700);
-      }, 285);
+        bloomTimer = window.setTimeout(() => setBlooming(false), 465);
+      }, 190);
 
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
-        }, autoDismissMs + 285);
+        }, autoDismissMs + 190);
       }
       return;
     }
@@ -598,7 +604,7 @@ export function NotchShell() {
     }
     setExpandedTarget(target);
     setBlooming(true);
-    bloomTimer = window.setTimeout(() => setBlooming(false), 700);
+    bloomTimer = window.setTimeout(() => setBlooming(false), 465);
     if (autoDismissMs) {
       hudDismissTimer = window.setTimeout(() => {
         if (expandedTarget() === target) collapseExpanded();
@@ -638,13 +644,13 @@ export function NotchShell() {
       collapseTimer1 = window.setTimeout(() => {
         setCollapsingStage1(false);
         setBlooming(true);
-        bloomTimer = window.setTimeout(() => setBlooming(false), 700);
-      }, 285);
+        bloomTimer = window.setTimeout(() => setBlooming(false), 465);
+      }, 190);
 
       if (autoDismissMs) {
         hudDismissTimer = window.setTimeout(() => {
           if (expandedTarget() === target) collapseExpanded();
-        }, autoDismissMs + 285);
+        }, autoDismissMs + 190);
       }
       return;
     }
@@ -655,13 +661,13 @@ export function NotchShell() {
     squishTimer = window.setTimeout(() => {
       setSquishing(false);
       setBlooming(true);
-      bloomTimer = window.setTimeout(() => setBlooming(false), 700);
-    }, 135);
+      bloomTimer = window.setTimeout(() => setBlooming(false), 465);
+    }, 90);
 
     if (autoDismissMs) {
       hudDismissTimer = window.setTimeout(() => {
         if (expandedTarget() === target) collapseExpanded();
-      }, autoDismissMs + 135);
+      }, autoDismissMs + 90);
     }
   }
 
@@ -738,7 +744,7 @@ export function NotchShell() {
       contentSwapTimer = window.setTimeout(() => {
         setContentExiting(false);
         setRenderedState(visualState());
-      }, next === "squish" ? 115 : 145);
+      }, next === "squish" ? 75 : 95);
     }
   });
 
@@ -768,11 +774,11 @@ export function NotchShell() {
     ) {
       setUseGoo(true);
     } else if (useGoo()) {
-      gooOffTimer = window.setTimeout(() => setUseGoo(false), 720);
+      gooOffTimer = window.setTimeout(() => setUseGoo(false), 480);
     }
   });
 
-  function syncBoundsForDuration(durationMs = 1050) {
+  function syncBoundsForDuration(durationMs = 700) {
     if (!IS_TAURI) return;
     window.cancelAnimationFrame(boundsRafId);
     const start = performance.now();
@@ -798,7 +804,7 @@ export function NotchShell() {
     visualState();
     absorbingSide();
     hovered();
-    syncBoundsForDuration(1050);
+    syncBoundsForDuration(700);
   });
 
   function triggerArtFlip(dir: "next" | "prev") {
@@ -806,7 +812,7 @@ export function NotchShell() {
     artFlipSeq = (artFlipSeq + 1) % 2;
     const suffix = artFlipSeq === 0 ? "a" : "b";
     setArtFlipClass(dir === "prev" ? `is-flip-rev-${suffix}` : `is-flip-fwd-${suffix}`);
-    artFlipTimer = window.setTimeout(() => setArtFlipClass(""), 700);
+    artFlipTimer = window.setTimeout(() => setArtFlipClass(""), 470);
   }
 
   createEffect(() => {
@@ -816,7 +822,7 @@ export function NotchShell() {
     }
     const nextKey = m ? `${m.title}::${m.artist}` : "";
     if (nextKey && prevTrackKey && nextKey !== prevTrackKey) {
-      if (performance.now() - lastManualFlipAt > 750) {
+      if (performance.now() - lastManualFlipAt > 500) {
         triggerArtFlip("next");
       }
     }
@@ -994,21 +1000,60 @@ export function NotchShell() {
     const applyHudEvent = (ev: SystemHudEventPayload) => {
       if (ev.kind === "overlay_mode") {
         window.clearTimeout(overlayHideTimer);
+        window.clearTimeout(overlayResetTimer);
+        window.clearTimeout(overlayEnterTimer);
+        window.cancelAnimationFrame(overlayEnterRaf1);
+        window.cancelAnimationFrame(overlayEnterRaf2);
         if (ev.mode === "none") {
-          setOverlayHiding(false);
-          if (expandedTarget() === "hud_fullscreen" || expandedTarget() === "hud_gaming") {
-            collapseExpanded();
+          if (overlayFullyHidden) {
+            overlayEnterRaf1 = window.requestAnimationFrame(() => {
+              overlayEnterRaf2 = window.requestAnimationFrame(() => {
+                overlayFullyHidden = false;
+                setOverlayHiding(false);
+                setOverlayEntering(true);
+                overlayEnterTimer = window.setTimeout(() => setOverlayEntering(false), 320);
+              });
+            });
+          } else if (overlayHiding()) {
+            setOverlayHiding(false);
+          } else {
+            setOverlayEntering(false);
+            if (expandedTarget() === "hud_fullscreen" || expandedTarget() === "hud_gaming") {
+              collapseExpanded();
+            }
           }
           return;
         }
+        if (ev.silent) {
+          setOverlayEntering(false);
+          setOverlayHiding(true);
+          overlayResetTimer = window.setTimeout(() => {
+            overlayFullyHidden = true;
+            if (expandedTarget() !== "none") {
+              clearMotionTimers();
+              setExpandedTarget("none");
+              setContentExiting(false);
+              setRenderedState(underlyingCompactState());
+            }
+          }, 330);
+          return;
+        }
+        overlayFullyHidden = false;
+        setOverlayEntering(false);
         setOverlayHiding(false);
         if (welcomeBootLocked()) setWelcomeBootLocked(false);
         const target: ExpandedOverlay = ev.mode === "gaming" ? "hud_gaming" : "hud_fullscreen";
         triggerSquishBloom(target);
         overlayHideTimer = window.setTimeout(() => {
           setOverlayHiding(true);
-          setExpandedTarget("none");
-        }, 1850);
+          overlayResetTimer = window.setTimeout(() => {
+            overlayFullyHidden = true;
+            clearMotionTimers();
+            setExpandedTarget("none");
+            setContentExiting(false);
+            setRenderedState(underlyingCompactState());
+          }, 330);
+        }, 1650);
         return;
       }
 
@@ -1131,6 +1176,10 @@ export function NotchShell() {
       window.clearTimeout(privacyToastTimer);
       window.clearTimeout(hudDismissTimer);
       window.clearTimeout(overlayHideTimer);
+      window.clearTimeout(overlayResetTimer);
+      window.clearTimeout(overlayEnterTimer);
+      window.cancelAnimationFrame(overlayEnterRaf1);
+      window.cancelAnimationFrame(overlayEnterRaf2);
       window.clearTimeout(dialBlurTimer);
       window.clearTimeout(dialCollapseTimer);
       window.cancelAnimationFrame(dialZoomRafId);
@@ -1631,6 +1680,7 @@ export function NotchShell() {
           hudCross() ? "is-hud-cross" : "",
           contentExiting() ? "is-content-exiting" : "",
           overlayHiding() ? "is-overlay-hiding" : "",
+          overlayEntering() ? "is-overlay-entering" : "",
         ]
           .filter(Boolean)
           .join(" ")}

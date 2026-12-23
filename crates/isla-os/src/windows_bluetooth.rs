@@ -54,12 +54,16 @@ pub fn poll_connected_bluetooth_audio() -> Option<BluetoothAudioSnapshot> {
 
         // 1. Names of known Bluetooth Audio devices (have A2DP 0000110B or HFP 0000111E profile)
         let mut known_bt_audio_names: HashSet<String> = HashSet::new();
-        // 2. Names of parent BTHENUM\DEV_ or BTHLE\DEV_ nodes with IsConnected == true
+        let mut audio_profile_by_mac: HashMap<String, String> = HashMap::new();
+        // 2. Parent BTHENUM\DEV_ or BTHLE\DEV_ nodes (name & IsConnected == true)
         let mut connected_bt_dev_names: HashSet<String> = HashSet::new();
+        let mut parent_name_by_mac: HashMap<String, String> = HashMap::new();
+        let mut connected_macs: HashSet<String> = HashSet::new();
         // 3. Active render AudioEndpoint friendly names (SWD\MMDEVAPI\{0.0.0.00000000}.*)
         let mut active_render_endpoints: Vec<String> = Vec::new();
-        // 4. Latest HFP battery percentage keyed by cleaned device name
+        // 4. Latest HFP battery percentage keyed by MAC and by cleaned device name
         let mut battery_by_name: HashMap<String, u8> = HashMap::new();
+        let mut battery_by_mac: HashMap<String, u8> = HashMap::new();
 
         loop {
             let mut dev_info = SP_DEVINFO_DATA {
@@ -106,38 +110,101 @@ pub fn poll_connected_bluetooth_audio() -> Option<BluetoothAudioSnapshot> {
             if clean_name.is_empty() {
                 continue;
             }
+            let mac = extract_bluetooth_mac(&upper_id);
 
             if is_bt_a2dp || is_bt_hfp {
                 known_bt_audio_names.insert(clean_name.clone());
+                if let Some(ref m) = mac {
+                    // Prefer A2DP / cleaner name if HFP hasn't already written a better one
+                    if is_bt_a2dp || !audio_profile_by_mac.contains_key(m) {
+                        audio_profile_by_mac.insert(m.clone(), clean_name.clone());
+                    }
+                }
                 if let Some(bat) = read_battery_byte(dev_info_set, &dev_info) {
-                    battery_by_name.insert(clean_name, bat.min(100));
+                    let clamped = bat.min(100);
+                    battery_by_name.insert(clean_name, clamped);
+                    if let Some(m) = mac {
+                        battery_by_mac.insert(m, clamped);
+                    }
                 }
             } else if is_bt_parent {
+                if let Some(ref m) = mac {
+                    parent_name_by_mac.insert(m.clone(), clean_name.clone());
+                }
                 if read_bool_prop(dev_info_set, &dev_info, &PKEY_DEVICE_IS_CONNECTED) == Some(true)
                 {
                     connected_bt_dev_names.insert(clean_name.clone());
+                    if let Some(ref m) = mac {
+                        connected_macs.insert(m.clone());
+                    }
                 }
                 if let Some(bat) = read_battery_byte(dev_info_set, &dev_info) {
-                    battery_by_name.entry(clean_name).or_insert(bat.min(100));
+                    let clamped = bat.min(100);
+                    battery_by_name.entry(clean_name).or_insert(clamped);
+                    if let Some(m) = mac {
+                        battery_by_mac.entry(m).or_insert(clamped);
+                    }
                 }
             }
         }
 
         let _ = SetupDiDestroyDeviceInfoList(dev_info_set);
 
-        // Match a known Bluetooth Audio device that is EITHER:
-        // (a) marked IsConnected == true on its parent BTHENUM\DEV_ node, OR
-        // (b) currently active as a Windows render AudioEndpoint (e.g. "Headphones (Redmi Buds 6 Play)")
-        let active_audio_device = known_bt_audio_names.into_iter().find(|bt_name| {
-            if connected_bt_dev_names.contains(bt_name) {
-                return true;
-            }
-            let needle = bt_name.to_lowercase();
-            active_render_endpoints
-                .iter()
-                .any(|ep| ep.to_lowercase().contains(&needle))
-        })?;
+        let endpoints_lower: Vec<String> = active_render_endpoints
+            .iter()
+            .map(|ep| ep.to_lowercase())
+            .collect();
 
+        // Match connected Bluetooth Audio devices by MAC first (handles Windows Settings renames),
+        // then sort deterministically: active render endpoint first, then (display_name, mac).
+        let mut mac_candidates: Vec<(bool, String, String, Option<u8>)> = Vec::new();
+        for (mac, child_name) in audio_profile_by_mac {
+            let display_name = parent_name_by_mac
+                .get(&mac)
+                .cloned()
+                .unwrap_or_else(|| child_name.clone());
+            let is_connected = connected_macs.contains(&mac);
+            let display_l = display_name.to_lowercase();
+            let child_l = child_name.to_lowercase();
+            let has_active_endpoint = endpoints_lower
+                .iter()
+                .any(|ep| ep.contains(&display_l) || ep.contains(&child_l));
+            if is_connected || has_active_endpoint {
+                let bat = battery_by_mac
+                    .get(&mac)
+                    .copied()
+                    .or_else(|| battery_by_name.get(&display_name).copied())
+                    .or_else(|| battery_by_name.get(&child_name).copied());
+                mac_candidates.push((has_active_endpoint, display_name, mac, bat));
+            }
+        }
+
+        if !mac_candidates.is_empty() {
+            mac_candidates.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+            let (_, device_name, _, battery_percent) = mac_candidates.remove(0);
+            return Some(BluetoothAudioSnapshot {
+                device_name,
+                connected: true,
+                battery_percent,
+            });
+        }
+
+        // Fallback name-only match for non-standard Bluetooth drivers without extractable MAC
+        let mut name_candidates: Vec<(bool, String)> = known_bt_audio_names
+            .into_iter()
+            .filter_map(|bt_name| {
+                let is_connected = connected_bt_dev_names.contains(&bt_name);
+                let needle = bt_name.to_lowercase();
+                let has_active_endpoint = endpoints_lower.iter().any(|ep| ep.contains(&needle));
+                (is_connected || has_active_endpoint).then_some((has_active_endpoint, bt_name))
+            })
+            .collect();
+        name_candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let (_, active_audio_device) = name_candidates.into_iter().next()?;
         let battery_percent = battery_by_name.get(&active_audio_device).copied();
 
         Some(BluetoothAudioSnapshot {
@@ -232,6 +299,27 @@ unsafe fn read_string_prop(
     String::from_utf16(&wide).ok().filter(|s| !s.trim().is_empty())
 }
 
+fn extract_bluetooth_mac(upper_id: &str) -> Option<String> {
+    if let Some(rest) = upper_id
+        .strip_prefix("BTHENUM\\DEV_")
+        .or_else(|| upper_id.strip_prefix("BTHLE\\DEV_"))
+    {
+        let mac = rest.split('\\').next()?;
+        if mac.len() == 12 && mac.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(mac.to_string());
+        }
+    }
+    if upper_id.starts_with("BTHENUM\\{") {
+        let last_seg = upper_id.rsplit('\\').next()?;
+        let after_amp = last_seg.rsplit('&').next()?;
+        let mac = after_amp.split('_').next()?;
+        if mac.len() == 12 && mac.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(mac.to_string());
+        }
+    }
+    None
+}
+
 fn clean_bluetooth_device_name(raw: &str) -> String {
     let suffixes = [
         " Hands-Free AG Audio",
@@ -248,4 +336,52 @@ fn clean_bluetooth_device_name(raw: &str) -> String {
         }
     }
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_mac_from_classic_ble_and_audio_profiles() {
+        assert_eq!(
+            extract_bluetooth_mac(
+                "BTHENUM\\DEV_0013D6F9C849\\7&46C4253&0&BLUETOOTHDEVICE_0013D6F9C849"
+            ),
+            Some("0013D6F9C849".to_string())
+        );
+        assert_eq!(
+            extract_bluetooth_mac("BTHLE\\DEV_596D333B245C\\7&1C14D74&0&596D333B245C"),
+            Some("596D333B245C".to_string())
+        );
+        assert_eq!(
+            extract_bluetooth_mac(
+                "BTHENUM\\{0000110B-0000-1000-8000-00805F9B34FB}_LOCALMFG&0002\\7&46C4253&0&0013D6F9C849_C00000000"
+            ),
+            Some("0013D6F9C849".to_string())
+        );
+        assert_eq!(
+            extract_bluetooth_mac(
+                "BTHENUM\\{0000111E-0000-1000-8000-00805F9B34FB}_LOCALMFG&0002\\7&46C4253&0&0013D6F9C849_C00000000"
+            ),
+            Some("0013D6F9C849".to_string())
+        );
+        assert_eq!(extract_bluetooth_mac("SWD\\MMDEVAPI\\{0.0.0.00000000}.{ABC}"), None);
+    }
+
+    #[test]
+    fn cleans_bluetooth_profile_suffixes() {
+        assert_eq!(
+            clean_bluetooth_device_name("Redmi Buds 6 Play Hands-Free AG Audio"),
+            "Redmi Buds 6 Play"
+        );
+        assert_eq!(
+            clean_bluetooth_device_name("Sony WH-1000XM5 Stereo"),
+            "Sony WH-1000XM5"
+        );
+        assert_eq!(
+            clean_bluetooth_device_name("AirPods Pro Hands-Free"),
+            "AirPods Pro"
+        );
+    }
 }

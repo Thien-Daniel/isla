@@ -3,7 +3,7 @@
  * Supports Basic, Scientific, RPN Stack, Programmer (64-bit BigInt), and Unit Conversion.
  */
 
-export type CalcMode = "basic" | "scientific" | "programmer";
+export type CalcMode = "basic" | "scientific" | "programmer" | "math_notes";
 export type AngleUnit = "deg" | "rad";
 export type ProgBase = 16 | 10 | 8 | 2;
 export type ProgWordSize = 64 | 32 | 16 | 8;
@@ -43,6 +43,28 @@ function linearUnit(id: string, short: string, name: string, factor: number): Un
 }
 
 export const UNIT_CATEGORIES: UnitCategory[] = [
+  {
+    id: "currency",
+    name: "Tiền tệ",
+    defaultFrom: "usd",
+    defaultTo: "vnd",
+    units: [
+      linearUnit("vnd", "VND", "Đồng Việt Nam", 1 / 25450),
+      linearUnit("usd", "USD", "Đô la Mỹ", 1),
+      linearUnit("eur", "EUR", "Euro", 1.08),
+      linearUnit("jpy", "JPY", "Yên Nhật", 1 / 154),
+      linearUnit("krw", "KRW", "Won Hàn Quốc", 1 / 1385),
+      linearUnit("cny", "CNY", "Nhân dân tệ", 1 / 7.24),
+      linearUnit("gbp", "GBP", "Bảng Anh", 1.27),
+      linearUnit("aud", "AUD", "Đô la Úc", 0.65),
+      linearUnit("cad", "CAD", "Đô la Canada", 0.72),
+      linearUnit("sgd", "SGD", "Đô la Singapore", 0.745),
+      linearUnit("thb", "THB", "Baht Thái", 1 / 34.5),
+      linearUnit("twd", "TWD", "Đài tệ", 1 / 32.1),
+      linearUnit("chf", "CHF", "Franc Thụy Sĩ", 1.13),
+      linearUnit("hkd", "HKD", "Đô la Hồng Kông", 1 / 7.78),
+    ],
+  },
   {
     id: "length",
     name: "Độ dài",
@@ -175,21 +197,6 @@ export const UNIT_CATEGORIES: UnitCategory[] = [
     ],
   },
   {
-    id: "currency",
-    name: "Tiền tệ",
-    defaultFrom: "usd",
-    defaultTo: "vnd",
-    units: [
-      linearUnit("usd", "USD", "Đô la Mỹ", 1),
-      linearUnit("vnd", "VND", "Đồng Việt Nam", 1 / 25450),
-      linearUnit("eur", "EUR", "Euro", 1.08),
-      linearUnit("jpy", "JPY", "Yên Nhật", 1 / 154),
-      linearUnit("gbp", "GBP", "Bảng Anh", 1.27),
-      linearUnit("krw", "KRW", "Won Hàn Quốc", 1 / 1385),
-      linearUnit("cny", "CNY", "Nhân dân tệ", 1 / 7.24),
-    ],
-  },
-  {
     id: "angle",
     name: "Góc",
     defaultFrom: "deg",
@@ -230,13 +237,79 @@ export const UNIT_CATEGORIES: UnitCategory[] = [
   },
 ];
 
+export const STORAGE_FX_CACHE = "isla.calc.fx.v1";
+const FX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+export interface CurrencyRatesState {
+  rates: Record<string, number>;
+  updatedAt: number | null;
+  isLive: boolean;
+}
+
+export function loadCachedCurrencyRates(): CurrencyRatesState {
+  try {
+    const raw = localStorage.getItem(STORAGE_FX_CACHE);
+    if (raw) {
+      const parsed = JSON.parse(raw) as CurrencyRatesState;
+      if (parsed && parsed.rates && typeof parsed.rates === "object") {
+        return {
+          rates: parsed.rates,
+          updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : null,
+          isLive: Boolean(parsed.isLive),
+        };
+      }
+    }
+  } catch {}
+  return { rates: {}, updatedAt: null, isLive: false };
+}
+
+export async function fetchLiveCurrencyRates(force = false): Promise<CurrencyRatesState> {
+  const cached = loadCachedCurrencyRates();
+  if (
+    !force &&
+    cached.isLive &&
+    cached.updatedAt !== null &&
+    Date.now() - cached.updatedAt < FX_CACHE_TTL_MS &&
+    Object.keys(cached.rates).length > 5
+  ) {
+    return cached;
+  }
+  try {
+    const res = await fetch("https://open.er-api.com/v6/latest/USD");
+    if (!res.ok) return cached;
+    const data = (await res.json()) as { result?: string; rates?: Record<string, number> };
+    if (data.result === "success" && data.rates && typeof data.rates.VND === "number") {
+      const next: CurrencyRatesState = {
+        rates: data.rates,
+        updatedAt: Date.now(),
+        isLive: true,
+      };
+      try {
+        localStorage.setItem(STORAGE_FX_CACHE, JSON.stringify(next));
+      } catch {}
+      return next;
+    }
+  } catch {
+    // Silent fallback to cached/built-in rates
+  }
+  return cached;
+}
+
 export function convertUnitValue(
   value: number,
   categoryId: string,
   fromUnitId: string,
-  toUnitId: string
+  toUnitId: string,
+  liveCurrencyRates?: Record<string, number>
 ): number {
   if (!Number.isFinite(value)) return NaN;
+  if (categoryId === "currency" && liveCurrencyRates) {
+    const rf = liveCurrencyRates[fromUnitId.toUpperCase()];
+    const rt = liveCurrencyRates[toUnitId.toUpperCase()];
+    if (typeof rf === "number" && rf > 0 && typeof rt === "number" && rt > 0) {
+      return (value / rf) * rt;
+    }
+  }
   const cat = UNIT_CATEGORIES.find((c) => c.id === categoryId) ?? UNIT_CATEGORIES[0];
   const fromU = cat.units.find((u) => u.id === fromUnitId) ?? cat.units[0];
   const toU = cat.units.find((u) => u.id === toUnitId) ?? cat.units[1] ?? cat.units[0];
@@ -627,4 +700,477 @@ export function formatProgValue(val: bigint, base: ProgBase, bits: ProgWordSize)
     return raw.replace(/\B(?=(\w{3})+(?!\w))/g, " ");
   }
   return raw;
+}
+
+/* ============================================================================
+   Math Notes Evaluator (Pure Recursive-Descent Parser — NO eval / new Function)
+   ============================================================================ */
+export interface MathNoteDoc {
+  id: string;
+  title: string;
+  content: string;
+  updatedAt: number;
+}
+
+export interface MathNoteLineResult {
+  raw: string;
+  hasEquals: boolean;
+  displayResult: string | null;
+  numericValue: number | null;
+  assignedVar?: string;
+  isError?: boolean;
+}
+
+type UnitLookup = { catId: string; unitId: string; short: string };
+
+function buildUnitLookupMap(): Map<string, UnitLookup> {
+  const map = new Map<string, UnitLookup>();
+  for (const cat of UNIT_CATEGORIES) {
+    for (const u of cat.units) {
+      map.set(u.id.toLowerCase(), { catId: cat.id, unitId: u.id, short: u.short });
+      map.set(u.short.toLowerCase(), { catId: cat.id, unitId: u.id, short: u.short });
+    }
+  }
+  // Common convenient aliases
+  map.set("đ", { catId: "currency", unitId: "vnd", short: "VND" });
+  map.set("vnđ", { catId: "currency", unitId: "vnd", short: "VND" });
+  map.set("usd", { catId: "currency", unitId: "usd", short: "USD" });
+  map.set("euro", { catId: "currency", unitId: "eur", short: "EUR" });
+  map.set("yen", { catId: "currency", unitId: "jpy", short: "JPY" });
+  map.set("won", { catId: "currency", unitId: "krw", short: "KRW" });
+  map.set("giay", { catId: "time", unitId: "s", short: "giây" });
+  map.set("phut", { catId: "time", unitId: "min", short: "phút" });
+  map.set("gio", { catId: "time", unitId: "hr", short: "giờ" });
+  map.set("ngay", { catId: "time", unitId: "day", short: "ngày" });
+  map.set("tuan", { catId: "time", unitId: "wk", short: "tuần" });
+  map.set("nam", { catId: "time", unitId: "yr", short: "năm" });
+  map.set("sec", { catId: "time", unitId: "s", short: "giây" });
+  map.set("h", { catId: "time", unitId: "hr", short: "giờ" });
+  map.set("°c", { catId: "temperature", unitId: "c", short: "°C" });
+  map.set("°f", { catId: "temperature", unitId: "f", short: "°F" });
+  return map;
+}
+
+const UNIT_LOOKUP = buildUnitLookupMap();
+
+const MN_FUNCTIONS: Record<string, (x: number, angle: AngleUnit) => number> = {
+  sin: (x, a) => applyUnaryOp(x, "sin", a),
+  cos: (x, a) => applyUnaryOp(x, "cos", a),
+  tan: (x, a) => applyUnaryOp(x, "tan", a),
+  asin: (x, a) => applyUnaryOp(x, "asin", a),
+  acos: (x, a) => applyUnaryOp(x, "acos", a),
+  atan: (x, a) => applyUnaryOp(x, "atan", a),
+  sinh: (x, a) => applyUnaryOp(x, "sinh", a),
+  cosh: (x, a) => applyUnaryOp(x, "cosh", a),
+  tanh: (x, a) => applyUnaryOp(x, "tanh", a),
+  sqrt: (x, a) => applyUnaryOp(x, "sqrt", a),
+  cbrt: (x, a) => applyUnaryOp(x, "cbrt", a),
+  abs: (x) => Math.abs(x),
+  ln: (x, a) => applyUnaryOp(x, "ln", a),
+  log: (x, a) => applyUnaryOp(x, "log10", a),
+  log10: (x, a) => applyUnaryOp(x, "log10", a),
+  log2: (x, a) => applyUnaryOp(x, "log2", a),
+  exp: (x, a) => applyUnaryOp(x, "exp", a),
+  round: (x) => Math.round(x),
+  floor: (x) => Math.floor(x),
+  ceil: (x) => Math.ceil(x),
+};
+
+interface MnToken {
+  kind: "num" | "ident" | "op" | "lparen" | "rparen" | "percent" | "fact";
+  text: string;
+  numVal?: number;
+}
+
+const MN_IDENT_START = /^[\p{L}_π]/u;
+const MN_IDENT_PART = /^[\p{L}\p{N}_π]/u;
+
+function tokenizeMathExpr(src: string): MnToken[] | null {
+  const out: MnToken[] = [];
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      out.push({ kind: "lparen", text: "(" });
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      out.push({ kind: "rparen", text: ")" });
+      i++;
+      continue;
+    }
+    if (ch === "%") {
+      out.push({ kind: "percent", text: "%" });
+      i++;
+      continue;
+    }
+    if (ch === "!") {
+      out.push({ kind: "fact", text: "!" });
+      i++;
+      continue;
+    }
+    if ("+-−*×/÷^".includes(ch)) {
+      const normalized =
+        ch === "−" ? "-" : ch === "×" ? "*" : ch === "÷" ? "/" : ch;
+      out.push({ kind: "op", text: normalized });
+      i++;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let j = i;
+      let sawDot = false;
+      let sawDigit = false;
+      while (j < src.length) {
+        const c = src[j];
+        if (/[0-9]/.test(c)) {
+          sawDigit = true;
+          j++;
+        } else if (c === "," && j + 3 < src.length && /[0-9]{3}/.test(src.slice(j + 1, j + 4)) && !sawDot) {
+          j++;
+        } else if (c === "." && !sawDot) {
+          sawDot = true;
+          j++;
+        } else {
+          break;
+        }
+      }
+      if (!sawDigit) return null;
+      const numStr = src.slice(i, j).replace(/,/g, "");
+      const numVal = Number(numStr);
+      if (!Number.isFinite(numVal)) return null;
+      out.push({ kind: "num", text: numStr, numVal });
+      i = j;
+      continue;
+    }
+    if (ch === "√") {
+      out.push({ kind: "ident", text: "sqrt" });
+      i++;
+      continue;
+    }
+    if (MN_IDENT_START.test(ch)) {
+      let j = i + 1;
+      while (j < src.length && MN_IDENT_PART.test(src[j])) j++;
+      const word = src.slice(i, j);
+      if (word.toLowerCase() === "of") {
+        out.push({ kind: "op", text: "*" });
+      } else {
+        out.push({ kind: "ident", text: word });
+      }
+      i = j;
+      continue;
+    }
+    return null;
+  }
+  return out;
+}
+
+function parseAndEvalMathExpr(
+  rawExpr: string,
+  scope: Map<string, number>,
+  runningSum: number,
+  angle: AngleUnit
+): { value: number; hasComplexFeature: boolean; error?: boolean } | null {
+  const rawTokens = tokenizeMathExpr(rawExpr);
+  if (!rawTokens || rawTokens.length === 0) return null;
+  const tokens = rawTokens;
+
+  let pos = 0;
+  let hasComplexFeature = false;
+
+  const peek = () => tokens[pos];
+  const next = () => tokens[pos++];
+
+  function parseExpression(): number {
+    let left = parseTerm();
+    while (peek()?.kind === "op" && (peek()!.text === "+" || peek()!.text === "-")) {
+      const op = next()!.text;
+      hasComplexFeature = true;
+      const rightStart = pos;
+      let right = parseTerm();
+      // Handle relative percentage: 200 + 10% -> 220, 200 - 15% -> 170
+      // (parsePostfix already divided by 100, so `right` is already 0.10 / 0.15)
+      if (tokens[pos - 1]?.kind === "percent" && tokens.slice(rightStart, pos).length === 2) {
+        right = left * right;
+      }
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  }
+
+  function startsImplicitMul(tok: MnToken | undefined): boolean {
+    if (!tok) return false;
+    return tok.kind === "lparen" || tok.kind === "ident" || tok.kind === "num";
+  }
+
+  function parseTerm(): number {
+    let left = parsePower();
+    while (true) {
+      const tok = peek();
+      if (tok?.kind === "op" && (tok.text === "*" || tok.text === "/")) {
+        const op = next()!.text;
+        hasComplexFeature = true;
+        const right = parsePower();
+        left = op === "*" ? left * right : right === 0 ? NaN : left / right;
+      } else if (startsImplicitMul(tok)) {
+        // Implicit multiplication: 2pi, 3(4+5), 2a
+        hasComplexFeature = true;
+        const right = parsePower();
+        left = left * right;
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  function parsePower(): number {
+    const base = parseUnary();
+    if (peek()?.kind === "op" && peek()!.text === "^") {
+      next();
+      hasComplexFeature = true;
+      const exp = parsePower();
+      return Math.pow(base, exp);
+    }
+    return base;
+  }
+
+  function parseUnary(): number {
+    const tok = peek();
+    if (tok?.kind === "op" && (tok.text === "+" || tok.text === "-")) {
+      next();
+      const v = parseUnary();
+      return tok.text === "-" ? -v : v;
+    }
+    return parsePostfix();
+  }
+
+  function parsePostfix(): number {
+    let val = parsePrimary();
+    while (true) {
+      const tok = peek();
+      if (tok?.kind === "percent") {
+        next();
+        hasComplexFeature = true;
+        val = val / 100;
+      } else if (tok?.kind === "fact") {
+        next();
+        hasComplexFeature = true;
+        val = factorial(val);
+      } else {
+        break;
+      }
+    }
+    return val;
+  }
+
+  function parsePrimary(): number {
+    const tok = next();
+    if (!tok) return NaN;
+    if (tok.kind === "num") return tok.numVal ?? NaN;
+    if (tok.kind === "lparen") {
+      hasComplexFeature = true;
+      const v = parseExpression();
+      if (peek()?.kind !== "rparen") return NaN;
+      next();
+      return v;
+    }
+    if (tok.kind === "ident") {
+      const lower = tok.text.toLowerCase();
+      if (lower in MN_FUNCTIONS) {
+        hasComplexFeature = true;
+        let arg: number;
+        if (peek()?.kind === "lparen") {
+          next();
+          arg = parseExpression();
+          if (peek()?.kind !== "rparen") return NaN;
+          next();
+        } else {
+          arg = parseUnary();
+        }
+        return MN_FUNCTIONS[lower](arg, angle);
+      }
+      if (lower === "pi" || tok.text === "π") {
+        hasComplexFeature = true;
+        return Math.PI;
+      }
+      if (lower === "e") {
+        hasComplexFeature = true;
+        return Math.E;
+      }
+      if (lower === "sum" || lower === "tong_cong" || lower === "tổng_cộng") {
+        hasComplexFeature = true;
+        return runningSum;
+      }
+      if (scope.has(lower)) {
+        hasComplexFeature = true;
+        return scope.get(lower)!;
+      }
+      return NaN;
+    }
+    return NaN;
+  }
+
+  const value = parseExpression();
+  if (pos !== tokens.length) return null;
+  if (!Number.isFinite(value)) {
+    return { value: NaN, hasComplexFeature, error: hasComplexFeature };
+  }
+  return { value: cleanFloat(value), hasComplexFeature };
+}
+
+function tryEvalConversion(
+  exprBody: string,
+  scope: Map<string, number>,
+  runningSum: number,
+  angle: AngleUnit,
+  liveCurrencyRates?: Record<string, number>
+): { value: number; targetShort: string } | null {
+  const m = exprBody.match(/^(.+?)\s+([^\s]+)\s+(?:to|->|=>|sang|ra)\s+([^\s]+)$/i);
+  if (!m) return null;
+  const [, lhsRaw, fromRaw, toRaw] = m;
+  const fromU = UNIT_LOOKUP.get(fromRaw.toLowerCase());
+  const toU = UNIT_LOOKUP.get(toRaw.toLowerCase());
+  if (!fromU || !toU || fromU.catId !== toU.catId) return null;
+  const lhs = parseAndEvalMathExpr(lhsRaw.trim(), scope, runningSum, angle);
+  if (!lhs || !Number.isFinite(lhs.value)) return null;
+  const converted = convertUnitValue(
+    lhs.value,
+    fromU.catId,
+    fromU.unitId,
+    toU.unitId,
+    liveCurrencyRates
+  );
+  if (!Number.isFinite(converted)) return null;
+  return { value: cleanFloat(converted), targetShort: toU.short };
+}
+
+export function evaluateMathNotes(
+  content: string,
+  angle: AngleUnit,
+  liveCurrencyRates?: Record<string, number>
+): { lines: MathNoteLineResult[]; vars: Array<{ name: string; value: number; formatted: string }> } {
+  const rawLines = content.split("\n");
+  const scope = new Map<string, number>();
+  const varDisplayNames = new Map<string, string>();
+  const lines: MathNoteLineResult[] = [];
+  let runningValues: number[] = [];
+
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      lines.push({ raw, hasEquals: false, displayResult: null, numericValue: null });
+      continue;
+    }
+
+    // Section divider resets running sum (just like Apple Math Notes horizontal rule)
+    if (/^(-{3,}|_{3,})$/.test(trimmed)) {
+      runningValues = [];
+      lines.push({ raw, hasEquals: false, displayResult: null, numericValue: null });
+      continue;
+    }
+
+    // Strip optional label prefix before ":" (e.g. "Tiền nhà: 5000000 + 500000 =")
+    let work = trimmed;
+    const colonIdx = work.indexOf(":");
+    if (colonIdx > 0 && !work.slice(0, colonIdx).includes("=")) {
+      work = work.slice(colonIdx + 1).trim();
+    }
+
+    const hasTrailingEquals = work.endsWith("=");
+    if (hasTrailingEquals) {
+      work = work.slice(0, -1).trim();
+    }
+
+    const runningSum = runningValues.reduce((a, b) => a + b, 0);
+
+    // Variable assignment: varName = expr
+    let assignedVar: string | undefined;
+    const assignMatch = work.match(/^([\p{L}_][\p{L}\p{N}_]*)\s*=\s*(.+)$/u);
+    if (assignMatch && !work.includes("==")) {
+      assignedVar = assignMatch[1];
+      work = assignMatch[2].trim();
+    }
+
+    // 1. Try inline unit / currency conversion
+    const conv = tryEvalConversion(work, scope, runningSum, angle, liveCurrencyRates);
+    if (conv) {
+      if (assignedVar) {
+        scope.set(assignedVar.toLowerCase(), conv.value);
+        varDisplayNames.set(assignedVar.toLowerCase(), assignedVar);
+      }
+      runningValues.push(conv.value);
+      const formatted = `${formatCalcNumber(conv.value)} ${conv.targetShort}`;
+      lines.push({
+        raw,
+        hasEquals: hasTrailingEquals,
+        displayResult: hasTrailingEquals ? formatted : `= ${formatted}`,
+        numericValue: conv.value,
+        assignedVar,
+      });
+      continue;
+    }
+
+    // 2. Try arithmetic / variable / function expression
+    const parsed = parseAndEvalMathExpr(work, scope, runningSum, angle);
+    if (parsed) {
+      if (parsed.error) {
+        lines.push({
+          raw,
+          hasEquals: hasTrailingEquals,
+          displayResult: hasTrailingEquals ? "Lỗi" : "= Lỗi",
+          numericValue: null,
+          assignedVar,
+          isError: true,
+        });
+        continue;
+      }
+
+      if (assignedVar) {
+        scope.set(assignedVar.toLowerCase(), parsed.value);
+        varDisplayNames.set(assignedVar.toLowerCase(), assignedVar);
+      }
+
+      const shouldShow =
+        hasTrailingEquals ||
+        parsed.hasComplexFeature;
+
+      if (shouldShow || assignedVar) {
+        runningValues.push(parsed.value);
+      }
+
+      if (shouldShow) {
+        const formatted = formatCalcNumber(parsed.value);
+        lines.push({
+          raw,
+          hasEquals: hasTrailingEquals,
+          displayResult: hasTrailingEquals ? formatted : `= ${formatted}`,
+          numericValue: parsed.value,
+          assignedVar,
+        });
+      } else {
+        lines.push({
+          raw,
+          hasEquals: false,
+          displayResult: null,
+          numericValue: assignedVar ? parsed.value : null,
+          assignedVar,
+        });
+      }
+      continue;
+    }
+
+    lines.push({ raw, hasEquals: false, displayResult: null, numericValue: null });
+  }
+
+  const vars = Array.from(scope.entries()).map(([k, v]) => ({
+    name: varDisplayNames.get(k) ?? k,
+    value: v,
+    formatted: formatCalcNumber(v),
+  }));
+  return { lines, vars };
 }

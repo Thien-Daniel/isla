@@ -808,9 +808,14 @@ pub fn run() {
                         );
                         passthrough = res.passthrough;
 
-                        if let Some(mode) = res.mode_transition {
-                            let _ = cursor_handle
-                                .emit("isla://hud-event", SystemHudEvent::OverlayMode { mode });
+                        if let Some(tr) = res.mode_transition {
+                            let _ = cursor_handle.emit(
+                                "isla://hud-event",
+                                SystemHudEvent::OverlayMode {
+                                    mode: tr.mode,
+                                    silent: tr.silent,
+                                },
+                            );
                         }
 
                         if res.cursor_inside != was_inside {
