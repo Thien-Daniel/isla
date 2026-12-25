@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,6 +12,7 @@ use std::time::Duration;
 use chrono::{Duration as ChronoDuration, Utc};
 use isla_core::LiveActivity;
 use isla_ipc::{IpcRequest, IpcResponse, DEFAULT_IPC_HOST, DEFAULT_IPC_PORT};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
@@ -20,7 +22,7 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_HEADER_BYTES: usize = 8 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct RegisteredPlugin {
     app_id: String,
     display_name: String,
@@ -30,15 +32,78 @@ struct RegisteredPlugin {
 struct Registry {
     by_token: HashMap<String, RegisteredPlugin>,
     token_by_app: HashMap<String, String>,
+    store_path: Option<PathBuf>,
+}
+
+fn tokens_store_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        return std::env::var_os("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("iSla").join("ipc-tokens.json"));
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+            .map(|d| d.join("iSla").join("ipc-tokens.json"))
+    }
 }
 
 impl Registry {
+    fn load(store_path: Option<PathBuf>) -> Self {
+        let mut by_token: HashMap<String, RegisteredPlugin> = HashMap::new();
+        if let Some(ref path) = store_path {
+            match std::fs::read_to_string(path) {
+                Ok(raw) => match serde_json::from_str(&raw) {
+                    Ok(parsed) => by_token = parsed,
+                    Err(e) => tracing::warn!("failed to parse IPC token store {}: {e}", path.display()),
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    tracing::debug!("no existing IPC token store at {}", path.display());
+                }
+                Err(e) => tracing::warn!("failed to read IPC token store {}: {e}", path.display()),
+            }
+        }
+        let token_by_app = by_token
+            .iter()
+            .map(|(tok, plugin)| (plugin.app_id.clone(), tok.clone()))
+            .collect();
+        Self {
+            by_token,
+            token_by_app,
+            store_path,
+        }
+    }
+
+    fn save(&self) {
+        let Some(ref path) = self.store_path else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                tracing::warn!("failed to create IPC token dir {}: {e}", parent.display());
+                return;
+            }
+        }
+        match serde_json::to_string_pretty(&self.by_token) {
+            Ok(json) => {
+                if let Err(e) = std::fs::write(path, json) {
+                    tracing::warn!("failed to write IPC token store {}: {e}", path.display());
+                }
+            }
+            Err(e) => tracing::warn!("failed to serialize IPC tokens: {e}"),
+        }
+    }
+
     fn register(&mut self, app_id: String, display_name: String) -> String {
         if let Some(existing) = self.token_by_app.get(&app_id) {
-            if let Some(entry) = self.by_token.get_mut(existing) {
+            let token = existing.clone();
+            if let Some(entry) = self.by_token.get_mut(&token) {
                 entry.display_name = display_name;
             }
-            return existing.clone();
+            self.save();
+            return token;
         }
         let token = Uuid::new_v4().simple().to_string();
         self.token_by_app.insert(app_id.clone(), token.clone());
@@ -49,6 +114,7 @@ impl Registry {
                 display_name,
             },
         );
+        self.save();
         token
     }
 
@@ -327,7 +393,7 @@ pub fn spawn(app: AppHandle, running: Arc<AtomicBool>) {
             }
             tracing::info!("iSla loopback IPC server listening on http://{bind_addr}/ipc");
 
-            let registry = Mutex::new(Registry::default());
+            let registry = Mutex::new(Registry::load(tokens_store_path()));
 
             while running.load(Ordering::SeqCst) {
                 match listener.accept() {
@@ -456,5 +522,22 @@ mod tests {
         let dismiss = run_with_engine(&registry, &engine, "POST", "/ipc", &dismiss_body);
         assert_eq!(dismiss.status_line, "200 OK");
         assert_eq!(engine.lock().unwrap().snapshot().mode, NotchDisplayMode::Idle);
+    }
+
+    #[test]
+    fn registry_persists_tokens_across_restart() {
+        let path = std::env::temp_dir().join(format!("isla-ipc-tokens-test-{}.json", Uuid::new_v4()));
+        let token = {
+            let mut reg = Registry::load(Some(path.clone()));
+            reg.register("com.wacos.shell".to_string(), "WacOS".to_string())
+        };
+        let mut reloaded = Registry::load(Some(path.clone()));
+        assert_eq!(
+            reloaded.lookup(&token).map(|p| p.app_id.as_str()),
+            Some("com.wacos.shell")
+        );
+        let same_token = reloaded.register("com.wacos.shell".to_string(), "WacOS".to_string());
+        assert_eq!(same_token, token);
+        let _ = std::fs::remove_file(&path);
     }
 }
