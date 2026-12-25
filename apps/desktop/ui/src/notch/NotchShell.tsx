@@ -234,7 +234,7 @@ export function NotchShell() {
   const [arrowWinSnap, setArrowWinSnap] = createSignal<boolean>(false);
   const [arrowSnapZone, setArrowSnapZone] = createSignal<WindowSnapZone>("left_half");
   const [welcomeReason, setWelcomeReason] = createSignal<"startup" | "unlock" | "lock">("startup");
-  const [copyPreview, setCopyPreview] = createSignal("Nội dung sao chép");
+  const [copyPreview, setCopyPreview] = createSignal("");
   const [copyIsItalic, setCopyIsItalic] = createSignal(false);
   const [isScrubbing, setIsScrubbing] = createSignal(false);
 
@@ -1539,7 +1539,7 @@ export function NotchShell() {
           <button
             class="isla-call-info-btn"
             aria-label="Open Meeting Window"
-            title="Chuyển tới cửa sổ cuộc họp"
+            title={tr("Chuyển tới cửa sổ cuộc họp", "Focus meeting window")}
             onClick={() => void sendMeetingAction({ action: "focus_window", hwnd: mt().hwnd })}
           >
             <CallInfoIcon />
@@ -1551,7 +1551,10 @@ export function NotchShell() {
           <button
             class={`isla-call-btn ${btConnected() ? "is-active" : ""}`}
             aria-label="Audio Output"
-            title={bluetooth()?.device_name ?? "Chuyển đầu ra âm thanh (Win + Ctrl + V)"}
+            title={
+              bluetooth()?.device_name ??
+              tr("Chuyển đầu ra âm thanh (Win + Ctrl + V)", "Switch audio output (Win + Ctrl + V)")
+            }
             onClick={() => void sendMeetingAction({ action: "open_audio_output" })}
           >
             <Show
@@ -1566,7 +1569,7 @@ export function NotchShell() {
           <button
             class={`isla-call-btn ${!mt().mic_muted ? "is-active" : ""}`}
             aria-label={mt().mic_muted ? "Unmute Microphone" : "Mute Microphone"}
-            title={mt().mic_muted ? "Bật mic" : "Tắt mic"}
+            title={mt().mic_muted ? tr("Bật mic", "Unmute mic") : tr("Tắt mic", "Mute mic")}
             onClick={() => void sendMeetingAction({ action: "toggle_mic" })}
           >
             <CallMicIcon muted={mt().mic_muted} />
@@ -1576,7 +1579,7 @@ export function NotchShell() {
           <button
             class={`isla-call-btn ${mt().camera_active ? "is-active" : ""}`}
             aria-label={mt().camera_active ? "Turn Camera Off" : "Turn Camera On"}
-            title="Bật / Tắt Camera"
+            title={tr("Bật / Tắt Camera", "Toggle Camera")}
             onClick={() =>
               void sendMeetingAction({
                 action: "toggle_camera",
@@ -1592,7 +1595,7 @@ export function NotchShell() {
           <button
             class="isla-call-btn is-hangup"
             aria-label="End Call"
-            title="Kết thúc / Chuyển tới cuộc họp"
+            title={tr("Kết thúc / Chuyển tới cuộc họp", "End / Focus meeting")}
             onClick={() =>
               void sendMeetingAction({
                 action: "end_call",
@@ -1615,7 +1618,7 @@ export function NotchShell() {
           <button
             class="isla-timer-circle-btn is-pause"
             aria-label={timerRunning() ? "Pause Timer" : "Resume Timer"}
-            title={timerRunning() ? "Tạm dừng" : "Tiếp tục"}
+            title={timerRunning() ? tr("Tạm dừng", "Pause") : tr("Tiếp tục", "Resume")}
             onClick={toggleTimerPause}
           >
             <Show when={timerRunning()} fallback={<TimerPlayIcon />}>
@@ -1625,7 +1628,7 @@ export function NotchShell() {
           <button
             class="isla-timer-circle-btn is-cancel"
             aria-label="Cancel Timer"
-            title="Hủy hẹn giờ"
+            title={tr("Hủy hẹn giờ", "Cancel timer")}
             onClick={cancelTimer}
           >
             <TimerCancelIcon />
@@ -1919,7 +1922,15 @@ export function NotchShell() {
                     <span
                       class={`isla-hud-copy-title ${copyIsItalic() ? "is-italic" : ""}`}
                     >
-                      {copyPreview()}
+                      {copyIsItalic()
+                        ? copyPreview() === "Hình ảnh"
+                          ? tr("Hình ảnh", "Image")
+                          : copyPreview() === "Âm thanh"
+                            ? tr("Âm thanh", "Audio")
+                            : copyPreview() === "Dữ liệu"
+                              ? tr("Dữ liệu", "Data")
+                              : tr("Tệp tin", "Files")
+                        : copyPreview() || tr("Nội dung sao chép", "Copied content")}
                     </span>
                     <span class="isla-hud-copy-sub">{tr("Đã sao chép", "Copied")}</span>
                   </div>
@@ -2104,7 +2115,7 @@ export function NotchShell() {
                   onPointerUp={handleDialPointerUp}
                   onPointerCancel={handleDialPointerUp}
                   onWheel={handleDialWheel}
-                  title="Kéo trái / phải hoặc lăn chuột để chỉnh phút"
+                  title={tr("Kéo trái / phải hoặc lăn chuột để chỉnh phút", "Drag left/right or scroll to adjust minutes")}
                 >
                   <div
                     class={`isla-dial-track ${dialExpanded() ? "is-expanded" : ""} ${

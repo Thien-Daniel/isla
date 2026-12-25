@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createMemo, createSignal, onMount } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onMount } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -17,7 +17,7 @@ import {
   NotesAppIcon,
   RemindersAppIcon,
 } from "../../notch/AppIcons";
-import { setAppLang, tr, useAppLang } from "../../i18n";
+import { setAppLang, tr, useAppLang, useAppLangPref, useWacosLang } from "../../i18n";
 import "./settings.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -226,6 +226,23 @@ export function SettingsApp() {
   }
 
   const lang = useAppLang();
+  const langPref = useAppLangPref();
+  const wacosLang = useWacosLang();
+
+  createEffect(() => {
+    document.title = tr("Cài đặt", "Settings");
+  });
+
+  const autoLangSublabel = createMemo(() => {
+    const srcVi = wacosLang() ? "WacOS" : "Hệ thống";
+    const srcEn = wacosLang() ? "WacOS" : "System";
+    const activeVi = lang() === "en" ? "English" : "Tiếng Việt";
+    const activeEn = lang() === "en" ? "English" : "Vietnamese";
+    return tr(
+      `Theo ${srcVi} (đang dùng: ${activeVi})`,
+      `Following ${srcEn} (active: ${activeEn})`
+    );
+  });
 
   const pageTitle = createMemo(() => {
     if (activeTab() === "account") return tr("Tài khoản Google", "Google Account");
@@ -262,7 +279,6 @@ export function SettingsApp() {
   }
 
   onMount(() => {
-    document.title = "Cài đặt";
     let savedWacosOverride: boolean | null = null;
     try {
       const requestedTab = localStorage.getItem("isla.settings.initial_tab") as SettingsTab | null;
@@ -1303,16 +1319,36 @@ export function SettingsApp() {
 
                 <div class="set-row">
                   <div class="set-row-meta">
-                    <div class="set-row-title">Tiếng Việt (Vietnamese)</div>
+                    <div class="set-row-title">{tr("Tự động (WacOS / Hệ thống)", "Auto (WacOS / System)")}</div>
                     <div class="set-row-sub">
-                      {tr("Giao diện tiếng Việt mặc định · Hỗ trợ ngày lễ VN", "Default Vietnamese UI · Vietnamese holidays")}
+                      {langPref() === "auto"
+                        ? autoLangSublabel()
+                        : tr(
+                            "Tự đồng bộ theo ngôn ngữ WacOS, hoặc ngôn ngữ Windows nếu không có WacOS",
+                            "Follows WacOS language automatically, falling back to Windows locale"
+                          )}
                     </div>
                   </div>
                   <button
-                    class={`set-pill-btn ${lang() === "vi" ? "is-blue" : ""}`}
+                    class={`set-pill-btn ${langPref() === "auto" ? "is-blue" : ""}`}
+                    onClick={() => setAppLang("auto")}
+                  >
+                    {langPref() === "auto" ? tr("Đang dùng", "Active") : tr("Chọn", "Select")}
+                  </button>
+                </div>
+
+                <div class="set-row">
+                  <div class="set-row-meta">
+                    <div class="set-row-title">Tiếng Việt (Vietnamese)</div>
+                    <div class="set-row-sub">
+                      {tr("Giao diện tiếng Việt · Hỗ trợ ngày lễ VN", "Vietnamese UI · Vietnamese holidays")}
+                    </div>
+                  </div>
+                  <button
+                    class={`set-pill-btn ${langPref() === "vi" ? "is-blue" : ""}`}
                     onClick={() => setAppLang("vi")}
                   >
-                    {lang() === "vi" ? tr("Đang dùng", "Active") : tr("Chọn", "Select")}
+                    {langPref() === "vi" ? tr("Đang dùng", "Active") : tr("Chọn", "Select")}
                   </button>
                 </div>
 
@@ -1324,10 +1360,10 @@ export function SettingsApp() {
                     </div>
                   </div>
                   <button
-                    class={`set-pill-btn ${lang() === "en" ? "is-blue" : ""}`}
+                    class={`set-pill-btn ${langPref() === "en" ? "is-blue" : ""}`}
                     onClick={() => setAppLang("en")}
                   >
-                    {lang() === "en" ? tr("Đang dùng", "Active") : tr("Chọn", "Select")}
+                    {langPref() === "en" ? tr("Đang dùng", "Active") : tr("Chọn", "Select")}
                   </button>
                 </div>
               </div>
@@ -1383,18 +1419,26 @@ export function SettingsApp() {
                   <div class="set-row-meta">
                     <div class="set-row-title">{tr("Ngôn ngữ giao diện", "App Language")}</div>
                     <div class="set-row-sub">
-                      {tr("Đồng bộ tức thì mọi cửa sổ iSla", "Syncs instantly across all iSla windows")}
+                      {langPref() === "auto"
+                        ? autoLangSublabel()
+                        : tr("Đồng bộ tức thì mọi cửa sổ iSla", "Syncs instantly across all iSla windows")}
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: "6px" }}>
                     <button
-                      class={`set-pill-btn ${lang() === "vi" ? "is-blue" : ""}`}
+                      class={`set-pill-btn ${langPref() === "auto" ? "is-blue" : ""}`}
+                      onClick={() => setAppLang("auto")}
+                    >
+                      {tr("Tự động", "Auto")}
+                    </button>
+                    <button
+                      class={`set-pill-btn ${langPref() === "vi" ? "is-blue" : ""}`}
                       onClick={() => setAppLang("vi")}
                     >
                       Tiếng Việt
                     </button>
                     <button
-                      class={`set-pill-btn ${lang() === "en" ? "is-blue" : ""}`}
+                      class={`set-pill-btn ${langPref() === "en" ? "is-blue" : ""}`}
                       onClick={() => setAppLang("en")}
                     >
                       English

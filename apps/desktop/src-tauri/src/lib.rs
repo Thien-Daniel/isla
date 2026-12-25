@@ -93,6 +93,28 @@ impl MiniAppId {
 pub struct WacosModeStatus {
     pub enabled: bool,
     pub wacos_installed: bool,
+    pub wacos_lang: Option<String>,
+}
+
+fn read_wacos_language() -> Option<String> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let path = std::path::PathBuf::from(appdata).join("Shell").join("ajustes.txt");
+    let content = std::fs::read_to_string(path).ok()?;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(val) = trimmed.strip_prefix("idioma=") {
+            let v = val.trim().to_ascii_lowercase();
+            if v.is_empty() || v == "auto" {
+                return None;
+            }
+            return if v.starts_with("vi") {
+                Some("vi".to_string())
+            } else {
+                Some("en".to_string())
+            };
+        }
+    }
+    None
 }
 
 fn wacos_bin_dir() -> Option<std::path::PathBuf> {
@@ -131,6 +153,7 @@ fn get_wacos_mode(state: State<'_, IslaAppState>) -> WacosModeStatus {
     WacosModeStatus {
         enabled: state.wacos_mode.load(Ordering::SeqCst),
         wacos_installed: wacos_bin_dir().is_some(),
+        wacos_lang: read_wacos_language(),
     }
 }
 
@@ -140,6 +163,7 @@ fn set_wacos_mode(enabled: bool, state: State<'_, IslaAppState>) -> WacosModeSta
     WacosModeStatus {
         enabled,
         wacos_installed: wacos_bin_dir().is_some(),
+        wacos_lang: read_wacos_language(),
     }
 }
 
@@ -997,6 +1021,8 @@ pub fn run() {
                 .name("isla-os-poller".into())
                 .spawn(move || {
                     let mut last_snapshot: Option<LiveOsSnapshot> = None;
+                    let mut last_wacos_lang: Option<Option<String>> = None;
+                    let mut lang_tick: u32 = 0;
                     while running_for_poller.load(Ordering::SeqCst) {
                         let current = poll_live_os_state();
                         if last_snapshot.as_ref() != Some(&current) {
@@ -1006,6 +1032,14 @@ pub fn run() {
                             let _ = os_handle.emit("isla://live-state", &current);
                             last_snapshot = Some(current);
                         }
+                        if lang_tick % 3 == 0 {
+                            let lang = read_wacos_language();
+                            if last_wacos_lang.as_ref() != Some(&lang) {
+                                let _ = os_handle.emit("isla://wacos-lang", &lang);
+                                last_wacos_lang = Some(lang);
+                            }
+                        }
+                        lang_tick = lang_tick.wrapping_add(1);
                         std::thread::sleep(Duration::from_millis(850));
                     }
                 })
