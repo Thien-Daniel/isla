@@ -45,6 +45,11 @@ interface GoogleSyncSnapshot {
   synced_at: string;
 }
 
+interface WacosModeStatus {
+  enabled: boolean;
+  wacos_installed: boolean;
+}
+
 type SettingsTab =
   | "account"
   | "notch"
@@ -54,6 +59,8 @@ type SettingsTab =
   | "apps"
   | "language"
   | "general";
+
+const HIDDEN_IN_WACOS: ReadonlySet<SettingsTab> = new Set(["account", "weather", "apps"]);
 
 function GoogleGLogo(props: { size?: number }) {
   const s = () => props.size ?? 18;
@@ -174,6 +181,8 @@ export function SettingsApp() {
 
   // Dynamic Island & System state
   const [hideFullscreen, setHideFullscreen] = createSignal<boolean>(true);
+  const [wacosMode, setWacosMode] = createSignal<boolean>(false);
+  const [wacosInstalled, setWacosInstalled] = createSignal<boolean>(false);
   const [volumeVal, setVolumeVal] = createSignal<number>(75);
   const [brightnessVal, setBrightnessVal] = createSignal<number>(80);
   const [mutedVal, setMutedVal] = createSignal<boolean>(false);
@@ -225,9 +234,12 @@ export function SettingsApp() {
   });
 
   const filteredNav = createMemo(() => {
+    const base = wacosMode()
+      ? NAV_ITEMS.filter((i) => !HIDDEN_IN_WACOS.has(i.id))
+      : NAV_ITEMS;
     const q = searchQuery().trim().toLowerCase();
-    if (!q) return NAV_ITEMS;
-    return NAV_ITEMS.filter(
+    if (!q) return base;
+    return base.filter(
       (i) =>
         i.vi.toLowerCase().includes(q) ||
         i.en.toLowerCase().includes(q) ||
@@ -235,8 +247,23 @@ export function SettingsApp() {
     );
   });
 
+  function loadStandaloneData() {
+    if (!IS_TAURI) return;
+    void loadWeatherConfigWithKeys().then(setWxCfg);
+    invoke<GoogleAuthStatus>("get_google_account")
+      .then((st) => {
+        setAuthStatus(st);
+        // Auto-recover profile if a valid Keyring OAuth token exists (e.g. upgraded from legacy build)
+        if (st.has_saved_session && !st.profile) {
+          void handleGoogleSyncNow();
+        }
+      })
+      .catch(() => {});
+  }
+
   onMount(() => {
     document.title = "Cài đặt";
+    let savedWacosOverride: boolean | null = null;
     try {
       const requestedTab = localStorage.getItem("isla.settings.initial_tab") as SettingsTab | null;
       if (requestedTab) {
@@ -246,24 +273,57 @@ export function SettingsApp() {
       }
       const savedFs = localStorage.getItem("isla.hide_on_fullscreen");
       if (savedFs !== null) setHideFullscreen(savedFs !== "false");
+      const savedWacos = localStorage.getItem("isla.wacos_mode");
+      if (savedWacos === "true" || savedWacos === "false") {
+        savedWacosOverride = savedWacos === "true";
+      }
     } catch {}
 
     if (IS_TAURI) {
       invoke<boolean>("get_hide_on_fullscreen")
         .then(setHideFullscreen)
         .catch(() => {});
-      void loadWeatherConfigWithKeys().then(setWxCfg);
-      invoke<GoogleAuthStatus>("get_google_account")
+      const statusPromise =
+        savedWacosOverride !== null
+          ? invoke<WacosModeStatus>("set_wacos_mode", { enabled: savedWacosOverride })
+          : invoke<WacosModeStatus>("get_wacos_mode");
+      void statusPromise
         .then((st) => {
-          setAuthStatus(st);
-          // Auto-recover profile if a valid Keyring OAuth token exists (e.g. upgraded from legacy build)
-          if (st.has_saved_session && !st.profile) {
-            void handleGoogleSyncNow();
+          setWacosMode(st.enabled);
+          setWacosInstalled(st.wacos_installed);
+          if (st.enabled && HIDDEN_IN_WACOS.has(activeTab())) {
+            setHistoryStack(["notch"]);
+            setHistoryIdx(0);
+          }
+          if (!st.enabled) {
+            loadStandaloneData();
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          loadStandaloneData();
+        });
     }
   });
+
+  function toggleWacosMode() {
+    const next = !wacosMode();
+    setWacosMode(next);
+    try {
+      localStorage.setItem("isla.wacos_mode", String(next));
+    } catch {}
+    if (IS_TAURI) {
+      void invoke<WacosModeStatus>("set_wacos_mode", { enabled: next })
+        .then((st) => setWacosInstalled(st.wacos_installed))
+        .catch(() => {});
+    }
+    if (next && HIDDEN_IN_WACOS.has(activeTab())) {
+      setHistoryStack(["notch"]);
+      setHistoryIdx(0);
+    }
+    if (!next) {
+      loadStandaloneData();
+    }
+  }
 
   function toggleHideFullscreen() {
     const next = !hideFullscreen();
@@ -518,30 +578,32 @@ export function SettingsApp() {
           </div>
         </div>
 
-        {/* Google Account Profile Card (1:1 Sebastian__ slot -> Google Avatar + Name!) */}
-        <button
-          class={`set-account-card ${activeTab() === "account" ? "is-active" : ""}`}
-          onClick={() => navigateTo("account")}
-        >
-          <div class="set-avatar">
-            <Show
-              when={authStatus().profile?.avatar_url}
-              fallback={<GoogleGLogo size={20} />}
-            >
-              {(url) => <img src={url()} alt={authStatus().profile?.display_name ?? "Avatar"} />}
-            </Show>
-          </div>
-          <div class="set-account-meta">
-            <span class="set-account-name">
-              {authStatus().profile?.display_name ??
-                tr("Đăng nhập bằng Google", "Sign in with Google")}
-            </span>
-            <span class="set-account-sub">
-              {authStatus().profile?.email ??
-                tr("Đồng bộ Lịch, Ghi chú & Lời nhắc", "Sync Calendar, Notes & Reminders")}
-            </span>
-          </div>
-        </button>
+        {/* Google Account Profile Card (hidden in local-only WacOS Companion Mode) */}
+        <Show when={!wacosMode()}>
+          <button
+            class={`set-account-card ${activeTab() === "account" ? "is-active" : ""}`}
+            onClick={() => navigateTo("account")}
+          >
+            <div class="set-avatar">
+              <Show
+                when={authStatus().profile?.avatar_url}
+                fallback={<GoogleGLogo size={20} />}
+              >
+                {(url) => <img src={url()} alt={authStatus().profile?.display_name ?? "Avatar"} />}
+              </Show>
+            </div>
+            <div class="set-account-meta">
+              <span class="set-account-name">
+                {authStatus().profile?.display_name ??
+                  tr("Đăng nhập bằng Google", "Sign in with Google")}
+              </span>
+              <span class="set-account-sub">
+                {authStatus().profile?.email ??
+                  tr("Đồng bộ Lịch, Ghi chú & Lời nhắc", "Sync Calendar, Notes & Reminders")}
+              </span>
+            </div>
+          </button>
+        </Show>
 
         {/* Grouped Navigation Rows */}
         <nav class="set-nav-scroll">
@@ -1299,6 +1361,24 @@ export function SettingsApp() {
             {/* ==================== 8. GENERAL & QUIT ==================== */}
             <Match when={activeTab() === "general"}>
               <div class="set-card">
+                <div class="set-row">
+                  <div class="set-row-meta">
+                    <div class="set-row-title">
+                      {tr("Chế độ tích hợp WacOS", "WacOS Companion Mode")}
+                    </div>
+                    <div class="set-row-sub">
+                      {tr(
+                        wacosInstalled()
+                          ? "Mở 5 mini-app chuột phải sang app của WacOS, giữ Bấm giờ trên notch, chỉ lưu cục bộ và ẩn Tài khoản Google / Nguồn thời tiết / Ứng dụng nhỏ."
+                          : "Chưa phát hiện WacOS trên máy — khi bật, iSla chỉ lưu cục bộ và ẩn Tài khoản Google / Nguồn thời tiết / Ứng dụng nhỏ.",
+                        wacosInstalled()
+                          ? "Redirects the 5 right-click mini-apps to WacOS apps, keeps Timer on the notch, stays local-only, and hides Google Account / Weather Sources / Mini-Apps."
+                          : "WacOS not detected — when enabled, iSla stays local-only and hides Google Account / Weather Sources / Mini-Apps."
+                      )}
+                    </div>
+                  </div>
+                  <AppleToggle checked={wacosMode()} onToggle={toggleWacosMode} />
+                </div>
                 <div class="set-row">
                   <div class="set-row-meta">
                     <div class="set-row-title">{tr("Ngôn ngữ giao diện", "App Language")}</div>

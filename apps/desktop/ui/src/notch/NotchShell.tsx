@@ -1147,6 +1147,10 @@ export function NotchShell() {
       if (savedFs !== null) {
         void invoke("set_hide_on_fullscreen", { enabled: savedFs !== "false" }).catch(() => {});
       }
+      const savedWacos = localStorage.getItem("isla.wacos_mode");
+      if (savedWacos === "true" || savedWacos === "false") {
+        void invoke("set_wacos_mode", { enabled: savedWacos === "true" }).catch(() => {});
+      }
     } catch {}
 
     const cleanups: Array<() => void> = [];

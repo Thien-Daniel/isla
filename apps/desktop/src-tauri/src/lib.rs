@@ -89,12 +89,58 @@ impl MiniAppId {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct WacosModeStatus {
+    pub enabled: bool,
+    pub wacos_installed: bool,
+}
+
+fn wacos_bin_dir() -> Option<std::path::PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let dir = std::path::PathBuf::from(local).join("Programs").join("WacOS").join("bin");
+    if dir.join("WacOSShell.exe").is_file() {
+        Some(dir)
+    } else {
+        None
+    }
+}
+
+fn wacos_app_exe(id: MiniAppId) -> Option<&'static str> {
+    match id {
+        MiniAppId::Calculator => Some("WacOSCalculator.exe"),
+        MiniAppId::Weather => Some("WacOSWeather.exe"),
+        MiniAppId::Notes => Some("WacOSNotes.exe"),
+        MiniAppId::Reminders => Some("WacOSReminders.exe"),
+        MiniAppId::Calendar => Some("WacOSCalendar.exe"),
+        // Keep iSla Settings accessible so users can still configure the notch or toggle WacOS mode.
+        MiniAppId::Settings => None,
+    }
+}
+
 pub struct IslaAppState {
     pub engine: Mutex<NotchEngine>,
     pub live_os: Mutex<Option<LiveOsSnapshot>>,
     pub hit_bounds: Arc<Mutex<NotchHitBounds>>,
     pub hide_on_fullscreen: Arc<AtomicBool>,
+    pub wacos_mode: Arc<AtomicBool>,
     pub running: Arc<AtomicBool>,
+}
+
+#[tauri::command]
+fn get_wacos_mode(state: State<'_, IslaAppState>) -> WacosModeStatus {
+    WacosModeStatus {
+        enabled: state.wacos_mode.load(Ordering::SeqCst),
+        wacos_installed: wacos_bin_dir().is_some(),
+    }
+}
+
+#[tauri::command]
+fn set_wacos_mode(enabled: bool, state: State<'_, IslaAppState>) -> WacosModeStatus {
+    state.wacos_mode.store(enabled, Ordering::SeqCst);
+    WacosModeStatus {
+        enabled,
+        wacos_installed: wacos_bin_dir().is_some(),
+    }
 }
 
 #[tauri::command]
@@ -510,7 +556,26 @@ fn prepare_mini_app_icon(id: MiniAppId) -> (Option<String>, TauriImage<'static>)
 /// `.ico` via `WM_SETICON` & `PKEY_AppUserModel_RelaunchIconResource`) and pops it immediately to
 /// the front & focused even when launched from the `WS_EX_NOACTIVATE` Notch.
 #[tauri::command]
-async fn open_mini_app(app: AppHandle, id: MiniAppId) -> Result<(), String> {
+async fn open_mini_app(
+    app: AppHandle,
+    state: State<'_, IslaAppState>,
+    id: MiniAppId,
+) -> Result<(), String> {
+    if state.wacos_mode.load(Ordering::SeqCst) {
+        if let (Some(exe_name), Some(bin_dir)) = (wacos_app_exe(id), wacos_bin_dir()) {
+            let exe_path = bin_dir.join(exe_name);
+            if exe_path.is_file() {
+                if std::process::Command::new(&exe_path)
+                    .current_dir(&bin_dir)
+                    .spawn()
+                    .is_ok()
+                {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     let label = id.window_label();
     let (icon_path, tauri_icon) = prepare_mini_app_icon(id);
     let relaunch_cmd = std::env::current_exe()
@@ -750,6 +815,7 @@ pub fn run() {
     let running = Arc::new(AtomicBool::new(true));
     let hit_bounds = Arc::new(Mutex::new(NotchHitBounds::default()));
     let hide_on_fullscreen = Arc::new(AtomicBool::new(true));
+    let wacos_mode = Arc::new(AtomicBool::new(wacos_bin_dir().is_some()));
 
     let running_for_shortcut = Arc::clone(&running);
     let running_for_poller = Arc::clone(&running);
@@ -765,6 +831,7 @@ pub fn run() {
             live_os: Mutex::new(None),
             hit_bounds,
             hide_on_fullscreen,
+            wacos_mode,
             running,
         })
         .plugin(
@@ -958,6 +1025,8 @@ pub fn run() {
             open_system_settings,
             get_hide_on_fullscreen,
             set_hide_on_fullscreen,
+            get_wacos_mode,
+            set_wacos_mode,
             toggle_system_capslock,
             switch_system_language,
             set_system_volume,
