@@ -132,6 +132,29 @@ function renderDockIcon(id: MiniAppId) {
 }
 
 const DIAL_TICKS = Array.from({ length: 60 }, (_, i) => i + 1);
+
+interface IpcLiveActivity {
+  id: string;
+  source_id: string;
+  title: string;
+  subtitle?: string | null;
+  compact_leading?: string | null;
+  compact_trailing?: string | null;
+}
+
+interface IpcNotchSnapshot {
+  primary?: IpcLiveActivity | null;
+  stack?: IpcLiveActivity[];
+}
+
+function parseTimerClockSecs(text?: string | null): number | null {
+  if (!text) return null;
+  const parts = text.trim().split(":").map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 2) return Math.round(parts[0] * 60 + parts[1]);
+  if (parts.length === 3) return Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  return null;
+}
 const DIAL_STEP_COMPACT_PX = 7.6;
 const DIAL_STEP_EXPANDED_PX = 13;
 
@@ -223,6 +246,8 @@ export function NotchShell() {
   const [timerActive, setTimerActive] = createSignal(false);
   const [timerRunning, setTimerRunning] = createSignal(false);
   const [timerRemainingSecs, setTimerRemainingSecs] = createSignal(15 * 60);
+  let externalTimerId: string | null = null;
+  let externalTimerFromWacos = false;
 
   const [volumePct, setVolumePct] = createSignal(80);
   const [brightnessPct, setBrightnessPct] = createSignal(80);
@@ -845,7 +870,9 @@ export function NotchShell() {
         setTimerRemainingSecs((prev) => {
           if (prev <= 1) {
             setTimerRunning(false);
-            playTimerChime();
+            if (!externalTimerFromWacos) {
+              playTimerChime();
+            }
             openTimerRunningBanner();
             return 0;
           }
@@ -1135,9 +1162,48 @@ export function NotchShell() {
       if (welcomeBootLocked()) setWelcomeBootLocked(false);
     }, 6200);
 
+    const applyNotchSnapshot = (snap: IpcNotchSnapshot | null | undefined) => {
+      if (!snap) return;
+      const list = snap.stack ?? (snap.primary ? [snap.primary] : []);
+      const timerAct =
+        list.find((a) => a.compact_leading === "timer" && a.source_id === "com.wacos.shell") ??
+        list.find((a) => a.compact_leading === "timer") ??
+        null;
+
+      if (timerAct) {
+        const secs = parseTimerClockSecs(timerAct.compact_trailing);
+        const paused = (timerAct.subtitle ?? "").toLowerCase().includes("paus");
+        const isNew = externalTimerId !== timerAct.id;
+        externalTimerId = timerAct.id;
+        externalTimerFromWacos = timerAct.source_id === "com.wacos.shell";
+        if (secs !== null) {
+          setTimerRemainingSecs(secs);
+        }
+        setTimerActive(true);
+        setTimerRunning(!paused);
+        if (isNew) {
+          openTimerRunningBanner();
+        }
+      } else if (externalTimerId !== null) {
+        externalTimerId = null;
+        externalTimerFromWacos = false;
+        if (timerRemainingSecs() > 1) {
+          setTimerActive(false);
+          setTimerRunning(false);
+          collapseExpanded();
+        }
+      }
+    };
+
     invoke<LiveOsSnapshot | null>("get_live_state")
       .then((snap) => {
         if (snap) applySnapshot(snap);
+      })
+      .catch(() => {});
+
+    invoke<IpcNotchSnapshot | null>("get_notch_snapshot")
+      .then((snap) => {
+        if (snap) applyNotchSnapshot(snap);
       })
       .catch(() => {});
 
@@ -1155,6 +1221,10 @@ export function NotchShell() {
 
     const cleanups: Array<() => void> = [];
     listen<LiveOsSnapshot>("isla://live-state", (ev) => applySnapshot(ev.payload))
+      .then((fn) => cleanups.push(fn))
+      .catch(() => {});
+
+    listen<IpcNotchSnapshot>("isla://notch-snapshot", (ev) => applyNotchSnapshot(ev.payload))
       .then((fn) => cleanups.push(fn))
       .catch(() => {});
 
@@ -1298,6 +1368,8 @@ export function NotchShell() {
 
   function startConfiguredTimer(e: MouseEvent) {
     e.stopPropagation();
+    externalTimerId = null;
+    externalTimerFromWacos = false;
     const mins = Math.max(1, Math.min(60, Math.round(dialMinutes())));
     setDialMinutes(mins);
     setTimerRemainingSecs(mins * 60);
@@ -1320,6 +1392,8 @@ export function NotchShell() {
 
   function cancelTimer(e: MouseEvent) {
     e.stopPropagation();
+    externalTimerId = null;
+    externalTimerFromWacos = false;
     setTimerActive(false);
     setTimerRunning(false);
     collapseExpanded();
