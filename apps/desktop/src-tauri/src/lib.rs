@@ -1,5 +1,7 @@
 //! iSla unified desktop shell (Tauri v2 + Rust Core).
 
+mod ipc_server;
+
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -753,6 +755,7 @@ pub fn run() {
     let running_for_poller = Arc::clone(&running);
     let running_for_cursor = Arc::clone(&running);
     let running_for_hud = Arc::clone(&running);
+    let running_for_ipc = Arc::clone(&running);
     let bounds_for_cursor = Arc::clone(&hit_bounds);
     let hide_fs_for_cursor = Arc::clone(&hide_on_fullscreen);
 
@@ -940,6 +943,9 @@ pub fn run() {
                     }
                 })
                 .ok();
+
+            // 4. Loopback Live Activity IPC server (127.0.0.1:47821/ipc)
+            ipc_server::spawn(app.handle().clone(), running_for_ipc);
 
             Ok(())
         })

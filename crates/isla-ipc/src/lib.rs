@@ -55,6 +55,7 @@ pub struct PushActivityRequest {
     pub compact_trailing: Option<String>,
     pub progress: Option<f32>,
     pub accent_color: Option<String>,
+    #[serde(default)]
     pub actions: Vec<ActivityAction>,
     /// Auto-dismiss TTL in seconds (prevents stale activities from sticking forever).
     pub ttl_secs: Option<u64>,
