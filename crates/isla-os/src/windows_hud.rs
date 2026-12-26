@@ -4,11 +4,15 @@
 //! - Clipboard Copy detector & format-aware preview (`Text` vs italic *Hình ảnh* / *Tệp tin*)
 
 use core::ffi::c_void;
+use std::sync::OnceLock;
 use std::time::Duration;
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HGLOBAL};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::Media::Audio::{
+    eConsole, eRender, PlaySoundW, IMMDeviceEnumerator, MMDeviceEnumerator, SND_ASYNC, SND_MEMORY,
+    SND_NODEFAULT, SND_PURGE,
+};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -293,5 +297,113 @@ fn read_lcd_brightness() -> Option<u8> {
             out.uc_dc_brightness
         };
         Some(active.min(100))
+    }
+}
+
+static TIMER_CHIME_WAV: OnceLock<Vec<u16>> = OnceLock::new();
+
+fn build_timer_chime_wav_u16() -> Vec<u16> {
+    const SAMPLE_RATE: u32 = 44_100;
+    const NUM_SAMPLES: usize = 81_585; // ~1.85s
+    const DATA_SIZE: u32 = (NUM_SAMPLES * 2) as u32;
+    // Two-phrase ascending 3-note chime: (start_sec, freq_hz, duration_sec)
+    const NOTES: [(f64, f64, f64); 6] = [
+        (0.00, 880.0, 0.44),
+        (0.14, 1174.66, 0.44),
+        (0.28, 1318.51, 0.50),
+        (0.84, 880.0, 0.44),
+        (0.98, 1174.66, 0.44),
+        (1.12, 1318.51, 0.62),
+    ];
+
+    let mut bytes = Vec::with_capacity(44 + DATA_SIZE as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + DATA_SIZE).to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+    bytes.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    bytes.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes()); // byte rate
+    bytes.extend_from_slice(&2u16.to_le_bytes()); // block align
+    bytes.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&DATA_SIZE.to_le_bytes());
+
+    let two_pi = std::f64::consts::TAU;
+    for i in 0..NUM_SAMPLES {
+        let t = i as f64 / SAMPLE_RATE as f64;
+        let mut acc = 0.0f64;
+        for &(start, freq, dur) in &NOTES {
+            let local_t = t - start;
+            if local_t >= 0.0 && local_t < dur {
+                let attack = (local_t / 0.008).min(1.0);
+                let decay = (-5.5 * local_t / dur).exp();
+                let wave = 0.78 * (two_pi * freq * local_t).sin()
+                    + 0.22 * (two_pi * freq * 2.0 * local_t).sin();
+                acc += wave * attack * decay * 0.48;
+            }
+        }
+        let sample = (acc.clamp(-0.92, 0.92) * i16::MAX as f64) as i16;
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+
+    if bytes.len() % 2 != 0 {
+        bytes.push(0);
+    }
+
+    bytes
+        .chunks_exact(2)
+        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect()
+}
+
+/// Plays a warm two-phrase ascending chime asynchronously via Win32 `PlaySoundW`
+/// so timer completion sounds reliably even inside a `WS_EX_NOACTIVATE` WebView2 overlay.
+pub fn play_timer_chime() -> Result<(), OsBridgeError> {
+    let wav = TIMER_CHIME_WAV.get_or_init(build_timer_chime_wav_u16);
+    let ok = unsafe {
+        PlaySoundW(
+            PCWSTR(wav.as_ptr()),
+            None,
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        )
+    };
+    if ok.as_bool() {
+        Ok(())
+    } else {
+        Err(OsBridgeError::MediaCommandFailed(
+            "PlaySoundW failed".into(),
+        ))
+    }
+}
+
+pub fn stop_timer_chime() {
+    unsafe {
+        let _ = PlaySoundW(PCWSTR::null(), None, SND_PURGE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timer_chime_wav_has_valid_header_and_audio() {
+        let wav_u16 = build_timer_chime_wav_u16();
+        let bytes: Vec<u8> = wav_u16.iter().flat_map(|v| v.to_le_bytes()).collect();
+
+        assert!(bytes.len() > 44);
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+        assert_eq!(&bytes[12..16], b"fmt ");
+        assert_eq!(&bytes[36..40], b"data");
+
+        let data_size = u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]) as usize;
+        assert_eq!(bytes.len(), 44 + data_size);
+
+        let has_nonzero_sample = bytes[44..].chunks_exact(2).any(|c| c != [0, 0]);
+        assert!(has_nonzero_sample);
     }
 }

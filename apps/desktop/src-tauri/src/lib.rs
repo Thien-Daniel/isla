@@ -19,11 +19,11 @@ use isla_os::{
     apply_mini_app_icon_hwnd, bring_mini_app_to_front, configure_mini_app_hwnd,
     configure_notch_overlay_hwnd, inspect_clipboard_preview, is_discord_starting_up,
     is_volume_key_pressed, open_https_url, open_windows_settings, perform_meeting_action,
-    poll_audio_and_brightness,
-    poll_live_os_state, read_clipboard_sequence, send_media_command, set_lcd_brightness,
-    set_master_mute, set_master_volume, set_window_bounds_atomic, switch_input_language,
-    tick_overlay_cursor, toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand,
-    MeetingAction, NotchHitBounds, OverlayHideState, SystemHudEvent,
+    play_timer_chime, poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence,
+    send_media_command, set_lcd_brightness, set_master_mute, set_master_volume,
+    set_window_bounds_atomic, stop_timer_chime, switch_input_language, tick_overlay_cursor,
+    toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand, MeetingAction,
+    NotchHitBounds, OverlayHideState, SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -279,6 +279,16 @@ async fn set_system_brightness(percent: u8) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn play_timer_chime_sound() -> Result<(), String> {
+    play_timer_chime().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn stop_timer_chime_sound() {
+    stop_timer_chime();
 }
 
 #[tauri::command]
@@ -1066,6 +1076,8 @@ pub fn run() {
             set_system_volume,
             set_system_mute,
             set_system_brightness,
+            play_timer_chime_sound,
+            stop_timer_chime_sound,
             update_notch_bounds,
             open_mini_app,
             resize_mini_window,

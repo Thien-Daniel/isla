@@ -498,6 +498,24 @@ pub fn set_lcd_brightness(percent: u8) -> Result<(), OsBridgeError> {
     }
 }
 
+pub fn play_timer_chime() -> Result<(), OsBridgeError> {
+    #[cfg(windows)]
+    {
+        windows_hud::play_timer_chime()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(OsBridgeError::UnsupportedPlatform("timer chime"))
+    }
+}
+
+pub fn stop_timer_chime() {
+    #[cfg(windows)]
+    {
+        windows_hud::stop_timer_chime();
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct KeyboardHudPoller {
     #[cfg(windows)]

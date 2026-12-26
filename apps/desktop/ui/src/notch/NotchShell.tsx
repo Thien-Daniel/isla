@@ -157,30 +157,99 @@ function parseTimerClockSecs(text?: string | null): number | null {
 }
 const DIAL_STEP_COMPACT_PX = 7.6;
 const DIAL_STEP_EXPANDED_PX = 13;
+const TIMER_FINISH_HOLD_MS = 3500;
 
-function playTimerChime() {
+let timerAudioCtx: AudioContext | null = null;
+let activeChimeNodes: Array<{ osc: OscillatorNode; gain: GainNode }> = [];
+
+function getTimerAudioContext(): AudioContext | null {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const notes = [880, 1174.66, 1318.51];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = freq;
-      const start = ctx.currentTime + idx * 0.14;
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.36);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.38);
-    });
+    if (!timerAudioCtx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      timerAudioCtx = new AudioCtx();
+    }
+    return timerAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function unlockTimerAudio() {
+  try {
+    const ctx = getTimerAudioContext();
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
   } catch {
     // ignore audio autoplay restrictions
   }
+}
+
+function stopWebChimeNodes() {
+  for (const node of activeChimeNodes) {
+    try {
+      node.osc.stop();
+    } catch {}
+    try {
+      node.osc.disconnect();
+      node.gain.disconnect();
+    } catch {}
+  }
+  activeChimeNodes = [];
+}
+
+function playTimerChimeWeb() {
+  try {
+    const ctx = getTimerAudioContext();
+    if (!ctx) return;
+    const schedule = () => {
+      stopWebChimeNodes();
+      const offsets = [0, 0.14, 0.28, 0.84, 0.98, 1.12];
+      const freqs = [880, 1174.66, 1318.51, 880, 1174.66, 1318.51];
+      offsets.forEach((offset, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freqs[idx];
+        const start = ctx.currentTime + offset;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.28, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.44);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.46);
+        activeChimeNodes.push({ osc, gain });
+      });
+    };
+    if (ctx.state === "suspended") {
+      void ctx.resume().then(schedule).catch(() => {});
+    } else {
+      schedule();
+    }
+  } catch {
+    // ignore audio autoplay restrictions
+  }
+}
+
+function playTimerChime() {
+  if (IS_TAURI) {
+    void invoke("play_timer_chime_sound").catch(() => {
+      playTimerChimeWeb();
+    });
+  } else {
+    playTimerChimeWeb();
+  }
+}
+
+function stopTimerChime() {
+  if (IS_TAURI) {
+    void invoke("stop_timer_chime_sound").catch(() => {});
+  }
+  stopWebChimeNodes();
 }
 
 type ExpandedOverlay =
@@ -248,6 +317,9 @@ export function NotchShell() {
   const [timerRemainingSecs, setTimerRemainingSecs] = createSignal(15 * 60);
   let externalTimerId: string | null = null;
   let externalTimerFromWacos = false;
+  let timerFinishDismissTimer: number | undefined;
+  let timerFinishing = false;
+  let timerEndsAtMs: number | null = null;
 
   const [volumePct, setVolumePct] = createSignal(80);
   const [brightnessPct, setBrightnessPct] = createSignal(80);
@@ -537,6 +609,18 @@ export function NotchShell() {
       setWelcomeBootLocked(false);
     }
 
+    if (
+      (current === "timer_running" || current === "timer_running_right") &&
+      timerFinishing
+    ) {
+      clearTimerFinishState(true);
+      timerEndsAtMs = null;
+      externalTimerId = null;
+      externalTimerFromWacos = false;
+      setTimerRunning(false);
+      setTimerActive(false);
+    }
+
     const targetAfter = underlyingCompactState();
     setExpandedTarget("none");
 
@@ -704,6 +788,42 @@ export function NotchShell() {
     openExpanded(media() ? "call_left" : "call_card");
   }
 
+  function clearTimerFinishState(stopSound = false) {
+    window.clearTimeout(timerFinishDismissTimer);
+    timerFinishing = false;
+    if (stopSound) {
+      stopTimerChime();
+    }
+  }
+
+  function finishAndHideTimer() {
+    clearTimerFinishState(false);
+    timerEndsAtMs = null;
+    externalTimerId = null;
+    externalTimerFromWacos = false;
+    setTimerRunning(false);
+    setTimerActive(false);
+    const cur = expandedTarget();
+    if (cur === "timer_running" || cur === "timer_running_right") {
+      collapseExpanded();
+    }
+  }
+
+  function handleTimerFinished(shouldChime = !externalTimerFromWacos) {
+    if (timerFinishing) return;
+    timerFinishing = true;
+    timerEndsAtMs = null;
+    setTimerRunning(false);
+    setTimerRemainingSecs(0);
+    if (shouldChime) {
+      playTimerChime();
+    }
+    openTimerRunningBanner();
+    timerFinishDismissTimer = window.setTimeout(() => {
+      finishAndHideTimer();
+    }, TIMER_FINISH_HOLD_MS);
+  }
+
   function openTimerRunningBanner() {
     openExpanded(rightBubbleKind() === "timer" ? "timer_running_right" : "timer_running");
   }
@@ -867,17 +987,15 @@ export function NotchShell() {
         setCallElapsedSecs(Math.max(0, Math.floor(Date.now() / 1000) - mt.started_at_unix));
       }
       if (timerActive() && timerRunning()) {
-        setTimerRemainingSecs((prev) => {
-          if (prev <= 1) {
-            setTimerRunning(false);
-            if (!externalTimerFromWacos) {
-              playTimerChime();
-            }
-            openTimerRunningBanner();
-            return 0;
-          }
-          return prev - 1;
-        });
+        const nextSecs =
+          timerEndsAtMs !== null
+            ? Math.max(0, Math.ceil((timerEndsAtMs - Date.now()) / 1000))
+            : Math.max(0, timerRemainingSecs() - 1);
+        if (nextSecs <= 0) {
+          handleTimerFinished();
+        } else {
+          setTimerRemainingSecs(nextSecs);
+        }
       }
     }, 1000);
     onCleanup(() => window.clearInterval(tick));
@@ -1176,21 +1294,38 @@ export function NotchShell() {
         const isNew = externalTimerId !== timerAct.id;
         externalTimerId = timerAct.id;
         externalTimerFromWacos = timerAct.source_id === "com.wacos.shell";
-        if (secs !== null) {
-          setTimerRemainingSecs(secs);
-        }
-        setTimerActive(true);
-        setTimerRunning(!paused);
-        if (isNew) {
-          openTimerRunningBanner();
+        if (secs === 0) {
+          setTimerActive(true);
+          handleTimerFinished(!externalTimerFromWacos);
+        } else {
+          clearTimerFinishState(true);
+          if (secs !== null) {
+            setTimerRemainingSecs(secs);
+          }
+          timerEndsAtMs = !paused && secs !== null ? Date.now() + secs * 1000 : null;
+          setTimerActive(true);
+          setTimerRunning(!paused);
+          if (isNew) {
+            openTimerRunningBanner();
+          }
         }
       } else if (externalTimerId !== null) {
+        const wasFromWacos = externalTimerFromWacos;
         externalTimerId = null;
         externalTimerFromWacos = false;
-        if (timerRemainingSecs() > 1) {
+        timerEndsAtMs = null;
+        if (timerRemainingSecs() <= 1) {
+          if (!timerFinishing) {
+            handleTimerFinished(!wasFromWacos);
+          }
+        } else {
+          clearTimerFinishState(true);
           setTimerActive(false);
           setTimerRunning(false);
-          collapseExpanded();
+          const cur = expandedTarget();
+          if (cur === "timer_running" || cur === "timer_running_right") {
+            collapseExpanded();
+          }
         }
       }
     };
@@ -1257,6 +1392,8 @@ export function NotchShell() {
       window.clearTimeout(dialBlurTimer);
       window.clearTimeout(dialCollapseTimer);
       window.cancelAnimationFrame(dialZoomRafId);
+      window.clearTimeout(timerFinishDismissTimer);
+      stopTimerChime();
       clearMotionTimers();
       window.clearTimeout(contentSwapTimer);
       window.clearTimeout(gooOffTimer);
@@ -1368,11 +1505,14 @@ export function NotchShell() {
 
   function startConfiguredTimer(e: MouseEvent) {
     e.stopPropagation();
+    unlockTimerAudio();
+    clearTimerFinishState(true);
     externalTimerId = null;
     externalTimerFromWacos = false;
     const mins = Math.max(1, Math.min(60, Math.round(dialMinutes())));
     setDialMinutes(mins);
     setTimerRemainingSecs(mins * 60);
+    timerEndsAtMs = Date.now() + mins * 60 * 1000;
     setTimerActive(true);
     setTimerRunning(true);
     // Unified choreography: timer_setup -> shrinks back to original pill (170ms) -> blooms into timer_running!
@@ -1381,17 +1521,24 @@ export function NotchShell() {
 
   function toggleTimerPause(e: MouseEvent) {
     e.stopPropagation();
-    if (timerRemainingSecs() <= 0) {
+    unlockTimerAudio();
+    if (timerRemainingSecs() <= 0 || timerFinishing) {
+      clearTimerFinishState(true);
       const mins = Math.max(1, Math.min(60, Math.round(dialMinutes())));
       setTimerRemainingSecs(mins * 60);
+      timerEndsAtMs = Date.now() + mins * 60 * 1000;
       setTimerRunning(true);
       return;
     }
-    setTimerRunning((r) => !r);
+    const nextRunning = !timerRunning();
+    timerEndsAtMs = nextRunning ? Date.now() + timerRemainingSecs() * 1000 : null;
+    setTimerRunning(nextRunning);
   }
 
   function cancelTimer(e: MouseEvent) {
     e.stopPropagation();
+    clearTimerFinishState(true);
+    timerEndsAtMs = null;
     externalTimerId = null;
     externalTimerFromWacos = false;
     setTimerActive(false);
