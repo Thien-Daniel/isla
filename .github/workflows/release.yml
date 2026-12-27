@@ -1,0 +1,157 @@
+name: Release iSla (Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+        type: string
+      title:
+        description: 'Release title (optional, defaults to iSla <tag> (Windows))'
+        required: false
+        default: ''
+        type: string
+      target_sha:
+        description: 'Target commit SHA (optional, defaults to current commit)'
+        required: false
+        default: ''
+        type: string
+      source_run_id:
+        description: 'Existing Build workflow run ID to reuse isla-windows-installer artifact (skips rebuild)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-from-run:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run_id != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows build artifact from existing run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          mkdir -p dist-release
+          gh run download "$SOURCE_RUN_ID" \
+            -R "$GITHUB_REPOSITORY" \
+            -n isla-windows-installer \
+            -D dist-release
+          ls -lh dist-release
+          test -s dist-release/iSla.exe
+          test -s dist-release/iSla-Setup.exe
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          INPUT_TITLE: ${{ inputs.title }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+        run: |
+          TITLE="${INPUT_TITLE:-iSla ${TAG} (Windows)}"
+          cat <<'EOF' > release-notes.md
+          ## iSla (Windows 10 / 11)
+
+          Ultra-lightweight, open-source Dynamic Notch, Live Activities & macOS-inspired mini-apps suite built with Rust + Tauri v2.
+
+          ### Quick Install / Cài đặt nhanh
+          - **Installer (Recommended / Khuyên dùng):** Download and run **`iSla-Setup.exe`**
+          - **Portable (No install / Chạy trực tiếp):** Download and run **`iSla.exe`**
+          - **Controls:**
+            - **Right-click** the Notch at the top of the screen to open the App Dock.
+            - Press **`Ctrl + Alt + Shift + F11`** anytime to exit iSla completely.
+          - **Windows SmartScreen Note:** Because this open-source build is currently unsigned, if Windows Defender SmartScreen pops up, click **More info → Run anyway** (*Thông tin khác → Vẫn chạy*).
+
+          ### Highlights / Tính năng nổi bật
+          - Dynamic Notch with Jelly Goo spring physics, multi-activity queue & fullscreen/gaming auto-hide
+          - Live Activities: Media Player (SMTC), Timer Dial with native chime, Bluetooth & earbuds battery, Live Meetings & Privacy Dots, native Windows System HUDs
+          - 6 lazy-load Mini-Apps (Calculator, Weather, Notes, Reminders, Calendar, System Settings) with English & Vietnamese UI
+          - WacOS Companion Mode & Open Live Activity Local IPC (`127.0.0.1:47821`)
+          EOF
+
+          ARGS=(
+            "$TAG"
+            --repo "$GITHUB_REPOSITORY"
+            --title "$TITLE"
+            --notes-file release-notes.md
+            --latest
+          )
+          if [ -n "$TARGET_SHA" ]; then
+            ARGS+=(--target "$TARGET_SHA")
+          fi
+
+          gh release create "${ARGS[@]}" \
+            dist-release/iSla-Setup.exe \
+            dist-release/iSla.exe
+
+  build-and-release:
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.source_run_id == '') }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies & build
+        working-directory: apps/desktop/ui
+        run: |
+          npm install
+          npm run typecheck
+          npm run build
+
+      - name: Build Tauri v2 Windows installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISLA_GOOGLE_CLIENT_ID: ${{ secrets.ISLA_GOOGLE_CLIENT_ID }}
+          ISLA_GOOGLE_CLIENT_SECRET: ${{ secrets.ISLA_GOOGLE_CLIENT_SECRET }}
+        with:
+          projectPath: apps/desktop
+          args: --bundles nsis
+
+      - name: Prepare release binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist-release -Force | Out-Null
+          Copy-Item -Path "target/release/isla-desktop.exe" -Destination "dist-release/iSla.exe" -Force
+          $installer = Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer not found" }
+          Copy-Item -Path $installer.FullName -Destination "dist-release/iSla-Setup.exe" -Force
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TITLE: ${{ inputs.title }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+        run: |
+          $tag = if ($env:EVENT_NAME -eq 'push') { $env:REF_NAME } else { $env:INPUT_TAG }
+          $title = if ($env:INPUT_TITLE) { $env:INPUT_TITLE } else { "iSla $tag (Windows)" }
+          $argsList = @($tag, '--repo', $env:GITHUB_REPOSITORY, '--title', $title, '--generate-notes', '--latest')
+          if ($env:EVENT_NAME -ne 'push' -and $env:TARGET_SHA) {
+            $argsList += @('--target', $env:TARGET_SHA)
+          }
+          $argsList += @('dist-release/iSla-Setup.exe', 'dist-release/iSla.exe')
+          gh release create @argsList
