@@ -704,3 +704,104 @@ pub fn tick_overlay_cursor(
         OverlayTickResult::default()
     }
 }
+
+/// Validates magic bytes and basic structural trailer completeness for browser-renderable image formats.
+/// Prevents corrupt, truncated, or unsupported streams (BMP/HEIC/TIFF/arbitrary MIME) from reaching `<img>`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn detect_browser_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    // PNG: 8-byte signature + IEND chunk
+    if bytes.len() >= 24
+        && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+        && (bytes.windows(4).rev().take(64).any(|w| w == b"IEND")
+            || bytes.windows(4).any(|w| w == b"IEND"))
+    {
+        return Some("image/png");
+    }
+
+    // JPEG: SOI + EOI marker in tail
+    if bytes.len() >= 16 && bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        let tail = &bytes[bytes.len().saturating_sub(64)..];
+        if tail.windows(2).any(|w| w == [0xFF, 0xD9]) {
+            return Some("image/jpeg");
+        }
+        return None;
+    }
+
+    // WebP: RIFF header + size check + WEBP signature
+    if bytes.len() >= 16 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        let riff_payload_len = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+        if riff_payload_len.saturating_add(8) <= bytes.len() {
+            return Some("image/webp");
+        }
+        return None;
+    }
+
+    // GIF: GIF87a/GIF89a header + trailer 0x3B
+    if bytes.len() >= 14
+        && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"))
+        && bytes.last() == Some(&0x3B)
+    {
+        return Some("image/gif");
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::detect_browser_image_mime;
+
+    #[test]
+    fn detects_valid_png_and_rejects_truncated() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&[0u8; 16]);
+        png.extend_from_slice(b"IEND\xAE\x42\x60\x82");
+        assert_eq!(detect_browser_image_mime(&png), Some("image/png"));
+
+        let truncated_png = &png[..16];
+        assert_eq!(detect_browser_image_mime(truncated_png), None);
+    }
+
+    #[test]
+    fn detects_valid_jpeg_and_rejects_truncated() {
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+        jpeg.extend_from_slice(&[0u8; 16]);
+        jpeg.extend_from_slice(&[0xFF, 0xD9]);
+        assert_eq!(detect_browser_image_mime(&jpeg), Some("image/jpeg"));
+
+        let truncated_jpeg = &jpeg[..jpeg.len() - 2];
+        assert_eq!(detect_browser_image_mime(truncated_jpeg), None);
+    }
+
+    #[test]
+    fn detects_valid_webp_and_rejects_truncated() {
+        let mut webp = Vec::new();
+        webp.extend_from_slice(b"RIFF");
+        webp.extend_from_slice(&12u32.to_le_bytes()); // total length = 20 bytes
+        webp.extend_from_slice(b"WEBP");
+        webp.extend_from_slice(b"VP8 ");
+        webp.extend_from_slice(&[0u8; 4]);
+        assert_eq!(detect_browser_image_mime(&webp), Some("image/webp"));
+
+        let truncated_webp = &webp[..18];
+        assert_eq!(detect_browser_image_mime(truncated_webp), None);
+    }
+
+    #[test]
+    fn detects_valid_gif_and_rejects_unsupported() {
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&[0u8; 10]);
+        gif.push(0x3B);
+        assert_eq!(detect_browser_image_mime(&gif), Some("image/gif"));
+
+        // Truncated GIF
+        assert_eq!(detect_browser_image_mime(&gif[..gif.len() - 1]), None);
+        // BMP
+        let bmp = b"BM\x00\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00";
+        assert_eq!(detect_browser_image_mime(bmp), None);
+        // Empty / garbage
+        assert_eq!(detect_browser_image_mime(&[]), None);
+        assert_eq!(detect_browser_image_mime(b"not an image at all!"), None);
+    }
+}
+

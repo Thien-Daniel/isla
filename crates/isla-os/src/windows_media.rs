@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 use std::mem::size_of;
+use std::sync::{Mutex, OnceLock};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use windows::core::{Interface, PWSTR};
 use windows::Media::Control::{
@@ -17,17 +18,31 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionMediaProperties,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
-use windows::Win32::Foundation::CloseHandle;
+use windows::Storage::Streams::{
+    DataReader, IRandomAccessStreamReference, IRandomAccessStreamWithContentType,
+};
+use windows::Win32::Foundation::{CloseHandle, HGLOBAL};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
+    IWICBitmapFrameEncode, IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapEncoderNoCache, WICBitmapInterpolationModeHighQualityCubic, WICBitmapPaletteTypeCustom,
+    WICDecodeMetadataCacheOnDemand,
+};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     eRender, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2,
     IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, IStream, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
+    COINIT_MULTITHREADED, STATFLAG_NONAME, STATSTG,
+};
+use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::WinRT::CreateStreamOverRandomAccessStream;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
     VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
@@ -36,8 +51,25 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use crate::{MediaControlCommand, MediaSessionSnapshot, OsBridgeError};
 
 const TICKS_PER_SECOND: f64 = 10_000_000.0;
-const MAX_ARTWORK_BYTES: u32 = 1_500_000;
+const MAX_ARTWORK_BYTES: usize = 1_500_000;
+const MAX_RAW_ARTWORK_BYTES: usize = 12 * 1024 * 1024;
+const MAX_ARTWORK_DIM: u32 = 256;
+const ARTWORK_READ_CHUNK: u32 = 65_536;
+const MAX_ARTWORK_RETRIES: u8 = 6;
 const AUDIBLE_PEAK_THRESHOLD: f32 = 0.0005;
+
+#[derive(Default)]
+struct ArtworkCache {
+    track_key: String,
+    data_url: Option<String>,
+    attempts: u8,
+    awaiting_fresh_art: bool,
+}
+
+fn artwork_cache() -> &'static Mutex<ArtworkCache> {
+    static CACHE: OnceLock<Mutex<ArtworkCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ArtworkCache::default()))
+}
 
 struct SelectedMediaSession {
     session: GlobalSystemMediaTransportControlsSession,
@@ -425,11 +457,14 @@ pub fn poll_current_media() -> Option<MediaSessionSnapshot> {
         .ok()?;
     let selected = pick_best_session(&manager)?;
 
-    let artwork_data_url = selected
-        .props
-        .Thumbnail()
-        .ok()
-        .and_then(|thumb| read_thumbnail_data_url(&thumb));
+    let track_key = format!(
+        "{}\x1f{}\x1f{}\x1f{}",
+        selected.app_id,
+        selected.title,
+        selected.artist,
+        selected.album.as_deref().unwrap_or("")
+    );
+    let artwork_data_url = resolve_artwork_cached(&track_key, &selected.props);
 
     Some(MediaSessionSnapshot {
         app_id: selected.app_id,
@@ -542,31 +577,209 @@ fn tap_media_key(vk: VIRTUAL_KEY) {
     }
 }
 
-fn read_thumbnail_data_url(thumb: &IRandomAccessStreamReference) -> Option<String> {
-    let stream = thumb.OpenReadAsync().ok()?.get().ok()?;
-    let size = stream.Size().ok()?;
-    if size == 0 || size > MAX_ARTWORK_BYTES as u64 {
-        return None;
-    }
+fn resolve_artwork_cached(
+    track_key: &str,
+    props: &GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> Option<String> {
+    let prev_data_url = {
+        let cache = artwork_cache().lock().ok()?;
+        if cache.track_key == track_key {
+            if cache.data_url.is_some() && !cache.awaiting_fresh_art {
+                return cache.data_url.clone();
+            }
+            if cache.attempts >= MAX_ARTWORK_RETRIES {
+                return cache.data_url.clone();
+            }
+            // Keep comparing against the stale candidate while awaiting a delayed art refresh
+            if cache.awaiting_fresh_art {
+                cache.data_url.clone()
+            } else {
+                None
+            }
+        } else {
+            cache.data_url.clone()
+        }
+    };
 
-    let content_type = stream
-        .ContentType()
+    // Perform WinRT stream read outside the cache mutex
+    let fresh_url = props
+        .Thumbnail()
         .ok()
-        .map(|s| s.to_string())
-        .filter(|s| s.starts_with("image/"))
-        .unwrap_or_else(|| "image/png".to_string());
+        .and_then(|thumb| read_thumbnail_data_url(&thumb));
 
-    let reader = DataReader::CreateDataReader(&stream).ok()?;
-    let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()?;
-    if loaded == 0 {
-        return None;
+    if let Ok(mut cache) = artwork_cache().lock() {
+        let same_track = cache.track_key == track_key;
+        let next_attempts = if same_track {
+            cache.attempts.saturating_add(1)
+        } else {
+            1
+        };
+
+        let is_stale_same_as_prev = matches!(
+            (&fresh_url, &prev_data_url),
+            (Some(new_u), Some(old_u)) if new_u == old_u
+        );
+
+        cache.track_key = track_key.to_string();
+        cache.attempts = next_attempts;
+        if is_stale_same_as_prev && next_attempts < MAX_ARTWORK_RETRIES {
+            cache.data_url = fresh_url.clone();
+            cache.awaiting_fresh_art = true;
+        } else {
+            cache.data_url = fresh_url.clone();
+            cache.awaiting_fresh_art = false;
+        }
     }
 
-    let mut bytes = vec![0u8; loaded as usize];
-    reader.ReadBytes(&mut bytes).ok()?;
-    let _ = reader.Close();
+    fresh_url
+}
 
-    Some(format!("data:{};base64,{}", content_type, BASE64.encode(bytes)))
+fn read_thumbnail_data_url(thumb: &IRandomAccessStreamReference) -> Option<String> {
+    // Primary path: decode & downscale to PNG via Windows Imaging Component (handles BMP/HEIC/JPEG/PNG/large files)
+    if let Some(stream) = thumb.OpenReadAsync().ok().and_then(|op| op.get().ok()) {
+        if let Some(png) = transcode_stream_via_wic_png(&stream) {
+            if crate::detect_browser_image_mime(&png) == Some("image/png") {
+                return Some(format!("data:image/png;base64,{}", BASE64.encode(png)));
+            }
+        }
+    }
+
+    // Fallback path: read full WinRT stream in chunks (e.g. WebP on Windows 10 without WIC WebP codec)
+    let stream = thumb.OpenReadAsync().ok()?.get().ok()?;
+    let bytes = read_stream_bytes_loop(&stream)?;
+    if bytes.len() > MAX_ARTWORK_BYTES {
+        return None;
+    }
+    let mime = crate::detect_browser_image_mime(&bytes)?;
+    Some(format!("data:{};base64,{}", mime, BASE64.encode(bytes)))
+}
+
+fn transcode_stream_via_wic_png(stream: &IRandomAccessStreamWithContentType) -> Option<Vec<u8>> {
+    let _ = stream.Seek(0);
+    unsafe {
+        let input_stream: IStream = CreateStreamOverRandomAccessStream(stream).ok()?;
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let decoder = factory
+            .CreateDecoderFromStream(
+                &input_stream,
+                std::ptr::null(),
+                WICDecodeMetadataCacheOnDemand,
+            )
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+
+        let (mut w, mut h) = (0u32, 0u32);
+        frame.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 {
+            return None;
+        }
+
+        let max_side = w.max(h);
+        let (nw, nh, source): (u32, u32, IWICBitmapSource) = if max_side > MAX_ARTWORK_DIM {
+            let scale = (MAX_ARTWORK_DIM as f32 / max_side as f32).min(1.0);
+            let sw = ((w as f32 * scale).round() as u32).max(1);
+            let sh = ((h as f32 * scale).round() as u32).max(1);
+            let scaler = factory.CreateBitmapScaler().ok()?;
+            scaler
+                .Initialize(&frame, sw, sh, WICBitmapInterpolationModeHighQualityCubic)
+                .ok()?;
+            (sw, sh, scaler.cast().ok()?)
+        } else {
+            (w, h, frame.cast().ok()?)
+        };
+
+        let out_stream: IStream = CreateStreamOnHGlobal(HGLOBAL::default(), true).ok()?;
+        let encoder = factory
+            .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
+            .ok()?;
+        encoder
+            .Initialize(&out_stream, WICBitmapEncoderNoCache)
+            .ok()?;
+
+        let mut frame_encode: Option<IWICBitmapFrameEncode> = None;
+        encoder
+            .CreateNewFrame(&mut frame_encode, std::ptr::null_mut())
+            .ok()?;
+        let frame_encode = frame_encode?;
+        frame_encode.Initialize(None).ok()?;
+        frame_encode.SetSize(nw, nh).ok()?;
+
+        let mut pixel_format = GUID_WICPixelFormat32bppBGRA;
+        frame_encode.SetPixelFormat(&mut pixel_format).ok()?;
+
+        let converter = factory.CreateFormatConverter().ok()?;
+        converter
+            .Initialize(
+                &source,
+                &pixel_format,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )
+            .ok()?;
+
+        frame_encode
+            .WriteSource(&converter, std::ptr::null())
+            .ok()?;
+        frame_encode.Commit().ok()?;
+        encoder.Commit().ok()?;
+
+        let mut stat = STATSTG::default();
+        out_stream.Stat(&mut stat, STATFLAG_NONAME).ok()?;
+        let size = stat.cbSize as usize;
+        if size == 0 || size > MAX_ARTWORK_BYTES {
+            return None;
+        }
+
+        let hglobal = GetHGlobalFromStream(&out_stream).ok()?;
+        let ptr = GlobalLock(hglobal) as *const u8;
+        if ptr.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
+        let _ = GlobalUnlock(hglobal);
+        Some(bytes)
+    }
+}
+
+fn read_stream_bytes_loop(stream: &IRandomAccessStreamWithContentType) -> Option<Vec<u8>> {
+    let _ = stream.Seek(0);
+    let reader = DataReader::CreateDataReader(stream).ok()?;
+    let mut bytes = Vec::new();
+    loop {
+        let loaded = match reader
+            .LoadAsync(ARTWORK_READ_CHUNK)
+            .ok()
+            .and_then(|op| op.get().ok())
+        {
+            Some(n) => n,
+            None => {
+                let _ = reader.Close();
+                return None;
+            }
+        };
+        if loaded == 0 {
+            break;
+        }
+        if bytes.len().saturating_add(loaded as usize) > MAX_RAW_ARTWORK_BYTES {
+            let _ = reader.Close();
+            return None;
+        }
+        let mut chunk = vec![0u8; loaded as usize];
+        if reader.ReadBytes(&mut chunk).is_err() {
+            let _ = reader.Close();
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let _ = reader.Close();
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(bytes)
+    }
 }
 
 #[cfg(test)]

@@ -1739,6 +1739,13 @@ export function NotchShell() {
   const activeDeckMedia = createMemo(() => media() ?? IDLE_PLAYDECK_MEDIA);
   const hasRealMedia = createMemo(() => Boolean(media()));
 
+  const handleArtworkError = (e: Event) => {
+    const img = e.currentTarget as HTMLImageElement;
+    if (img.getAttribute("src") !== DEFAULT_ARTWORK) {
+      img.src = DEFAULT_ARTWORK;
+    }
+  };
+
   const progressPercent = createMemo(() => {
     const m = media();
     if (!m || m.duration_secs <= 0) return 0;
@@ -2430,6 +2437,7 @@ export function NotchShell() {
                     <img
                       class={`isla-compact-art ${artFlipClass()}`}
                       src={m().artwork_data_url || DEFAULT_ARTWORK}
+                      onError={handleArtworkError}
                       alt=""
                     />
                   </div>
@@ -2455,6 +2463,7 @@ export function NotchShell() {
                     <img
                       class={`isla-compact-art ${artFlipClass()}`}
                       src={m().artwork_data_url || DEFAULT_ARTWORK}
+                      onError={handleArtworkError}
                       alt=""
                     />
                   </div>
@@ -2486,6 +2495,7 @@ export function NotchShell() {
                     <img
                       class={`isla-playdeck-art ${artFlipClass()}`}
                       src={activeDeckMedia().artwork_data_url || DEFAULT_ARTWORK}
+                      onError={handleArtworkError}
                       alt={activeDeckMedia().title}
                     />
                   </div>
