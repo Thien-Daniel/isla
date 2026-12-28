@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { tr } from "../../i18n";
+import { scheduleMiniAppReveal } from "../miniAppReady";
 import "./reminders.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -224,6 +225,7 @@ export function RemindersApp() {
 
   onMount(() => {
     document.title = "Lời nhắc";
+    scheduleMiniAppReveal();
     const onStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_REM_ITEMS) setTasks(loadTasks());
       if (e.key === STORAGE_REM_LISTS) setLists(loadLists());

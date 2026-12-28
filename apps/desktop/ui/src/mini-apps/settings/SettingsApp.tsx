@@ -18,6 +18,7 @@ import {
   RemindersAppIcon,
 } from "../../notch/AppIcons";
 import { setAppLang, tr, useAppLang, useAppLangPref, useWacosLang } from "../../i18n";
+import { scheduleMiniAppReveal } from "../miniAppReady";
 import "./settings.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -279,6 +280,7 @@ export function SettingsApp() {
   }
 
   onMount(() => {
+    scheduleMiniAppReveal();
     let savedWacosOverride: boolean | null = null;
     try {
       const requestedTab = localStorage.getItem("isla.settings.initial_tab") as SettingsTab | null;

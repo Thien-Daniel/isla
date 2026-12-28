@@ -1,6 +1,7 @@
 import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { tr } from "../../i18n";
+import { scheduleMiniAppReveal } from "../miniAppReady";
 import "./calendar.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -311,6 +312,7 @@ export function CalendarApp() {
 
   onMount(() => {
     document.title = "Lịch";
+    scheduleMiniAppReveal();
     const timer = window.setInterval(() => {
       setNow(new Date());
       checkEventAlerts();

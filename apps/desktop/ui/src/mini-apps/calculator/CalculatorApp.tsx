@@ -39,6 +39,7 @@ import {
   unaryOpLabel,
 } from "./calcEngine";
 import { tr } from "../../i18n";
+import { scheduleMiniAppReveal } from "../miniAppReady";
 import "./calculator.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -388,7 +389,9 @@ export function CalculatorApp() {
     } catch {}
   });
 
-  let lastSentSizeKey = "";
+  let lastSentSizeKey = "244x440";
+  let isInitialSizeSync = true;
+  let initialResizePromise: Promise<void> = Promise.resolve();
 
   function requestWindowSize(w: number, h: number, shiftX = 0): Promise<void> {
     const key = `${w}x${h}`;
@@ -442,6 +445,14 @@ export function CalculatorApp() {
     const sb = windowHasSidebarSpace();
     const conv = convertMode() && m !== "programmer" && m !== "math_notes";
     const [w, h] = computeWindowSize(m, sb, conv);
+    if (isInitialSizeSync) {
+      isInitialSizeSync = false;
+      if (w !== 244 || h !== 440) {
+        const shiftX = Math.round((244 - w) / 2);
+        initialResizePromise = requestWindowSize(w, h, shiftX);
+      }
+      return;
+    }
     void requestWindowSize(w, h, 0);
   });
 
@@ -988,6 +999,7 @@ export function CalculatorApp() {
   onMount(() => {
     document.title = "Máy tính";
     stageRef?.focus();
+    void initialResizePromise.finally(() => scheduleMiniAppReveal());
     void fetchLiveCurrencyRates().then((next) => setCurrencyState(next));
 
     const extractDigit = (e: KeyboardEvent): string | null => {

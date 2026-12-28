@@ -2,9 +2,10 @@
 
 mod ipc_server;
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
 };
 use std::time::{Duration, Instant};
 
@@ -21,9 +22,10 @@ use isla_os::{
     is_volume_key_pressed, open_https_url, open_windows_settings, perform_meeting_action,
     play_timer_chime, poll_audio_and_brightness, poll_live_os_state, read_clipboard_sequence,
     send_media_command, set_lcd_brightness, set_master_mute, set_master_volume,
-    set_window_bounds_atomic, stop_timer_chime, switch_input_language, tick_overlay_cursor,
-    toggle_capslock, KeyboardHudPoller, LiveOsSnapshot, MediaControlCommand, MeetingAction,
-    NotchHitBounds, OverlayHideState, SystemHudEvent,
+    set_window_bounds_atomic, set_window_cloaked, show_window_no_activate, stop_timer_chime,
+    switch_input_language, tick_overlay_cursor, toggle_capslock, KeyboardHudPoller,
+    LiveOsSnapshot, MediaControlCommand, MeetingAction, NotchHitBounds, OverlayHideState,
+    SystemHudEvent,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -32,7 +34,7 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MiniAppId {
     Calendar,
@@ -44,6 +46,18 @@ pub enum MiniAppId {
 }
 
 impl MiniAppId {
+    fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "mini-calendar" => Some(Self::Calendar),
+            "mini-notes" => Some(Self::Notes),
+            "mini-reminders" => Some(Self::Reminders),
+            "mini-calculator" => Some(Self::Calculator),
+            "mini-weather" => Some(Self::Weather),
+            "mini-settings" => Some(Self::Settings),
+            _ => None,
+        }
+    }
+
     fn window_label(self) -> &'static str {
         match self {
             Self::Calendar => "mini-calendar",
@@ -145,26 +159,35 @@ pub struct IslaAppState {
     pub hit_bounds: Arc<Mutex<NotchHitBounds>>,
     pub hide_on_fullscreen: Arc<AtomicBool>,
     pub wacos_mode: Arc<AtomicBool>,
+    pub pending_mini_reveals: Arc<Mutex<HashSet<String>>>,
     pub running: Arc<AtomicBool>,
 }
 
 #[tauri::command]
-fn get_wacos_mode(state: State<'_, IslaAppState>) -> WacosModeStatus {
-    WacosModeStatus {
-        enabled: state.wacos_mode.load(Ordering::SeqCst),
-        wacos_installed: wacos_bin_dir().is_some(),
-        wacos_lang: read_wacos_language(),
-    }
-}
-
-#[tauri::command]
-fn set_wacos_mode(enabled: bool, state: State<'_, IslaAppState>) -> WacosModeStatus {
-    state.wacos_mode.store(enabled, Ordering::SeqCst);
-    WacosModeStatus {
+async fn get_wacos_mode(state: State<'_, IslaAppState>) -> Result<WacosModeStatus, String> {
+    let enabled = state.wacos_mode.load(Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || WacosModeStatus {
         enabled,
         wacos_installed: wacos_bin_dir().is_some(),
         wacos_lang: read_wacos_language(),
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_wacos_mode(
+    enabled: bool,
+    state: State<'_, IslaAppState>,
+) -> Result<WacosModeStatus, String> {
+    state.wacos_mode.store(enabled, Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || WacosModeStatus {
+        enabled,
+        wacos_installed: wacos_bin_dir().is_some(),
+        wacos_lang: read_wacos_language(),
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -200,7 +223,7 @@ async fn media_command(app: AppHandle, cmd: MediaControlCommand) -> Result<(), S
         if let Ok(mut guard) = app.state::<IslaAppState>().live_os.lock() {
             *guard = Some(updated.clone());
         }
-        let _ = app.emit("isla://live-state", &updated);
+        let _ = app.emit_to("notch", "isla://live-state", &updated);
         res
     })
     .await
@@ -216,7 +239,7 @@ async fn meeting_action(app: AppHandle, action: MeetingAction) -> Result<(), Str
         if let Ok(mut guard) = app.state::<IslaAppState>().live_os.lock() {
             *guard = Some(updated.clone());
         }
-        let _ = app.emit("isla://live-state", &updated);
+        let _ = app.emit_to("notch", "isla://live-state", &updated);
 
         let app_delayed = app.clone();
         std::thread::spawn(move || {
@@ -225,7 +248,7 @@ async fn meeting_action(app: AppHandle, action: MeetingAction) -> Result<(), Str
             if let Ok(mut guard) = app_delayed.state::<IslaAppState>().live_os.lock() {
                 *guard = Some(settled.clone());
             }
-            let _ = app_delayed.emit("isla://live-state", &settled);
+            let _ = app_delayed.emit_to("notch", "isla://live-state", &settled);
         });
         res
     })
@@ -563,9 +586,31 @@ fn encode_multi_res_ico(images: &[(usize, Vec<u8>)]) -> Vec<u8> {
     ico
 }
 
-/// Writes `%LOCALAPPDATA%\iSla\icons\<label>.ico` and returns both its absolute path
-/// and the 64x64 RGBA buffer for Tauri's cross-platform icon API.
+static MINI_APP_ICON_CACHE: OnceLock<Mutex<HashMap<MiniAppId, (Option<String>, Vec<u8>)>>> =
+    OnceLock::new();
+
+fn cached_mini_app_icon_path(id: MiniAppId) -> Option<String> {
+    let cache = MINI_APP_ICON_CACHE.get()?;
+    let guard = cache.lock().ok()?;
+    guard.get(&id).and_then(|(p, _)| p.clone())
+}
+
+/// Computes and caches each Mini-App's 64x64 RGBA icon buffer and multi-resolution `.ico` on disk
+/// at `%LOCALAPPDATA%\iSla\icons\<label>.ico` (re-writing only if missing on disk).
 fn prepare_mini_app_icon(id: MiniAppId) -> (Option<String>, TauriImage<'static>) {
+    let cache = MINI_APP_ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((path, rgba64)) = guard.get(&id) {
+            let file_ok = match path {
+                Some(p) => std::path::Path::new(p).is_file(),
+                None => true,
+            };
+            if file_ok {
+                return (path.clone(), TauriImage::new_owned(rgba64.clone(), 64, 64));
+            }
+        }
+    }
+
     let rgba64 = render_mini_app_icon_rgba(id, 64);
     let rgba32 = render_mini_app_icon_rgba(id, 32);
 
@@ -581,14 +626,61 @@ fn prepare_mini_app_icon(id: MiniAppId) -> (Option<String>, TauriImage<'static>)
             Some(file_path.to_string_lossy().into_owned())
         });
 
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(id, (icon_path.clone(), rgba64.clone()));
+    }
+
     (icon_path, TauriImage::new_owned(rgba64, 64, 64))
+}
+
+fn finish_reveal_mini_app(app: &AppHandle, label: &str, icon_path: Option<String>) {
+    let should_reveal = app
+        .state::<IslaAppState>()
+        .pending_mini_reveals
+        .lock()
+        .map(|mut set| set.remove(label))
+        .unwrap_or(false);
+    if !should_reveal {
+        return;
+    }
+
+    let Some(win) = app.get_webview_window(label) else {
+        return;
+    };
+
+    let win_for_main = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        #[cfg(windows)]
+        if let Ok(hwnd) = win_for_main.hwnd() {
+            let raw = hwnd.0 as isize;
+            if let Some(ref ico) = icon_path {
+                apply_mini_app_icon_hwnd(raw, ico);
+            }
+            let _ = set_window_cloaked(raw, false);
+            bring_mini_app_to_front(raw);
+            return;
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = icon_path;
+            let _ = win_for_main.show();
+            let _ = win_for_main.set_focus();
+        }
+    });
+}
+
+#[tauri::command]
+fn reveal_mini_app(app: AppHandle, window: WebviewWindow) {
+    let label = window.label();
+    let icon_path = MiniAppId::from_label(label).and_then(cached_mini_app_icon_path);
+    finish_reveal_mini_app(&app, label, icon_path);
 }
 
 /// IMPORTANT: `async fn` prevents WebView2 creation deadlock on Windows main STA thread!
 /// Uses `index.html` + window label routing (`mini-*`) to avoid URL `#` percent-encoding 404s.
-/// Gives each Mini-App its own independent Windows Taskbar / Dock entry (AUMID + native 64x64
-/// `.ico` via `WM_SETICON` & `PKEY_AppUserModel_RelaunchIconResource`) and pops it immediately to
-/// the front & focused even when launched from the `WS_EX_NOACTIVATE` Notch.
+/// Gives each Mini-App its own independent Windows Taskbar / Dock entry (AUMID + cached 64x64
+/// `.ico` via `WM_SETICON` & `PKEY_AppUserModel_RelaunchIconResource`) and keeps the window
+/// DWM-cloaked until WebView2 finishes its first paint so opening never flashes or stutters.
 #[tauri::command]
 async fn open_mini_app(
     app: AppHandle,
@@ -611,34 +703,45 @@ async fn open_mini_app(
     }
 
     let label = id.window_label();
+
+    if let Some(existing) = app.get_webview_window(label) {
+        let is_pending = state
+            .pending_mini_reveals
+            .lock()
+            .map(|set| set.contains(label))
+            .unwrap_or(false);
+        if is_pending {
+            return Ok(());
+        }
+        let win_for_main = existing.clone();
+        let _ = existing.run_on_main_thread(move || {
+            #[cfg(windows)]
+            if let Ok(hwnd) = win_for_main.hwnd() {
+                bring_mini_app_to_front(hwnd.0 as isize);
+                return;
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = win_for_main.unminimize();
+                let _ = win_for_main.show();
+                let _ = win_for_main.set_focus();
+            }
+        });
+        return Ok(());
+    }
+
     let (icon_path, tauri_icon) = prepare_mini_app_icon(id);
     let relaunch_cmd = std::env::current_exe()
         .ok()
         .map(|p| format!("\"{}\" --mini-app {}", p.to_string_lossy(), label));
 
-    if let Some(existing) = app.get_webview_window(label) {
-        let _ = existing.set_icon(tauri_icon);
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        #[cfg(windows)]
-        if let Ok(hwnd) = existing.hwnd() {
-            let raw = hwnd.0 as isize;
-            configure_mini_app_hwnd(
-                raw,
-                id.aumid(),
-                id.title(),
-                icon_path.as_deref(),
-                relaunch_cmd.as_deref(),
-            );
-            bring_mini_app_to_front(raw);
-        }
-        let _ = existing.set_focus();
-        return Ok(());
+    if let Ok(mut set) = state.pending_mini_reveals.lock() {
+        set.insert(label.to_string());
     }
 
     let (width, height) = id.default_size();
     let resizable = !matches!(id, MiniAppId::Calculator);
-    let win = WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
+    let win = match WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
         .title(id.title())
         .inner_size(width, height)
         .resizable(resizable)
@@ -648,41 +751,51 @@ async fn open_mini_app(
         .skip_taskbar(false)
         .visible(false)
         .center()
-        .focused(true)
+        .focused(false)
         .build()
-        .map_err(|e| e.to_string())?;
-
-    let _ = win.set_icon(tauri_icon);
-
-    #[cfg(windows)]
-    if let Ok(hwnd) = win.hwnd() {
-        let raw = hwnd.0 as isize;
-        // Set AUMID, RelaunchIconResource & synchronous WM_SETICON(ICON_BIG/SMALL) BEFORE first ShowWindow!
-        configure_mini_app_hwnd(
-            raw,
-            id.aumid(),
-            id.title(),
-            icon_path.as_deref(),
-            relaunch_cmd.as_deref(),
-        );
-        bring_mini_app_to_front(raw);
-        // Re-assert focus & custom 64x64 HICON after WebView2 child HWND initializes
-        let ico_for_thread = icon_path.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(160));
-            if let Some(ref ico) = ico_for_thread {
-                apply_mini_app_icon_hwnd(raw, ico);
+    {
+        Ok(w) => w,
+        Err(e) => {
+            if let Ok(mut set) = state.pending_mini_reveals.lock() {
+                set.remove(label);
             }
-            bring_mini_app_to_front(raw);
-            std::thread::sleep(Duration::from_millis(320));
-            if let Some(ref ico) = ico_for_thread {
-                apply_mini_app_icon_hwnd(raw, ico);
-            }
-        });
-    }
+            return Err(e.to_string());
+        }
+    };
 
-    let _ = win.show();
-    let _ = win.set_focus();
+    let win_for_init = win.clone();
+    let icon_path_for_init = icon_path.clone();
+    let _ = win.run_on_main_thread(move || {
+        let _ = win_for_init.set_icon(tauri_icon);
+        #[cfg(windows)]
+        if let Ok(hwnd) = win_for_init.hwnd() {
+            let raw = hwnd.0 as isize;
+            // Set AUMID, RelaunchIconResource & synchronous WM_SETICON(ICON_BIG/SMALL) BEFORE first show!
+            configure_mini_app_hwnd(
+                raw,
+                id.aumid(),
+                id.title(),
+                icon_path_for_init.as_deref(),
+                relaunch_cmd.as_deref(),
+            );
+            // Cloak via DWM so WebView2 renders its initial frame invisibly without flashing
+            let cloaked = set_window_cloaked(raw, true);
+            if cloaked {
+                show_window_no_activate(raw);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (icon_path_for_init, relaunch_cmd);
+    });
+
+    // Failsafe reveal in case the frontend fails to invoke `reveal_mini_app`
+    let app_clone = app.clone();
+    let label_owned = label.to_string();
+    let icon_path_clone = icon_path.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        finish_reveal_mini_app(&app_clone, &label_owned, icon_path_clone);
+    });
 
     Ok(())
 }
@@ -736,17 +849,23 @@ fn resize_mini_window(
 }
 
 #[tauri::command]
-fn get_google_account() -> GoogleAuthStatus {
-    get_google_auth_status()
+async fn get_google_account() -> Result<GoogleAuthStatus, String> {
+    tauri::async_runtime::spawn_blocking(get_google_auth_status)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn save_google_oauth_client(
+async fn save_google_oauth_client(
     client_id: String,
     client_secret: Option<String>,
 ) -> Result<GoogleAuthStatus, String> {
-    save_stored_client_config(client_id, client_secret).map_err(|e| e.to_string())?;
-    Ok(get_google_auth_status())
+    tauri::async_runtime::spawn_blocking(move || {
+        save_stored_client_config(client_id, client_secret).map_err(|e| e.to_string())?;
+        Ok(get_google_auth_status())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -766,16 +885,22 @@ async fn sync_google_now() -> Result<GoogleSyncSnapshot, String> {
 }
 
 #[tauri::command]
-fn get_weather_api_keys() -> WeatherApiKeys {
-    load_weather_api_keys()
+async fn get_weather_api_keys() -> Result<WeatherApiKeys, String> {
+    tauri::async_runtime::spawn_blocking(load_weather_api_keys)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn set_weather_api_keys(
+async fn set_weather_api_keys(
     owm_api_key: Option<String>,
     weather_api_key: Option<String>,
 ) -> Result<(), String> {
-    save_weather_api_keys(owm_api_key, weather_api_key).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        save_weather_api_keys(owm_api_key, weather_api_key).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -805,7 +930,7 @@ fn open_external_url(url: String) -> Result<(), String> {
 #[tauri::command]
 fn trigger_welcome_hud(app: AppHandle, reason: Option<String>) {
     let r = reason.unwrap_or_else(|| "startup".to_string());
-    let _ = app.emit("isla://hud-event", SystemHudEvent::SessionWelcome { reason: r });
+    let _ = app.emit_to("notch", "isla://hud-event", SystemHudEvent::SessionWelcome { reason: r });
 }
 
 #[tauri::command]
@@ -866,6 +991,7 @@ pub fn run() {
             hit_bounds,
             hide_on_fullscreen,
             wacos_mode,
+            pending_mini_reveals: Arc::new(Mutex::new(HashSet::new())),
             running,
         })
         .plugin(
@@ -913,7 +1039,8 @@ pub fn run() {
                         passthrough = res.passthrough;
 
                         if let Some(tr) = res.mode_transition {
-                            let _ = cursor_handle.emit(
+                            let _ = cursor_handle.emit_to(
+                                "notch",
                                 "isla://hud-event",
                                 SystemHudEvent::OverlayMode {
                                     mode: tr.mode,
@@ -924,10 +1051,14 @@ pub fn run() {
 
                         if res.cursor_inside != was_inside {
                             was_inside = res.cursor_inside;
-                            let _ = cursor_handle.emit("isla://cursor-inside", res.cursor_inside);
+                            let _ = cursor_handle.emit_to(
+                                "notch",
+                                "isla://cursor-inside",
+                                res.cursor_inside,
+                            );
                         }
                         if res.clicked_outside {
-                            let _ = cursor_handle.emit("isla://outside-click", ());
+                            let _ = cursor_handle.emit_to("notch", "isla://outside-click", ());
                         }
 
                         std::thread::sleep(Duration::from_millis(25));
@@ -959,7 +1090,7 @@ pub fn run() {
 
                         // Fast 28Hz Keyboard HUD polling (CapsLock, Input Language, Arrow Keys)
                         for kb_ev in kb_poller.poll() {
-                            let _ = hud_handle.emit("isla://hud-event", &kb_ev);
+                            let _ = hud_handle.emit_to("notch", "isla://hud-event", &kb_ev);
                         }
 
                         // ~14Hz Volume, Mute, Brightness & Clipboard polling
@@ -980,7 +1111,8 @@ pub fn run() {
                                 || is_discord_starting_up();
                             if !suppressed || user_key {
                                 if ab.muted != prev_ab.muted {
-                                    let _ = hud_handle.emit(
+                                    let _ = hud_handle.emit_to(
+                                        "notch",
                                         "isla://hud-event",
                                         SystemHudEvent::Mute {
                                             muted: ab.muted,
@@ -989,7 +1121,8 @@ pub fn run() {
                                         },
                                     );
                                 } else {
-                                    let _ = hud_handle.emit(
+                                    let _ = hud_handle.emit_to(
+                                        "notch",
                                         "isla://hud-event",
                                         SystemHudEvent::Volume {
                                             level: ab.volume_percent,
@@ -1003,8 +1136,11 @@ pub fn run() {
 
                         if ab.brightness_percent != prev_ab.brightness_percent {
                             if let Some(b) = ab.brightness_percent {
-                                let _ = hud_handle
-                                    .emit("isla://hud-event", SystemHudEvent::Brightness { level: b });
+                                let _ = hud_handle.emit_to(
+                                    "notch",
+                                    "isla://hud-event",
+                                    SystemHudEvent::Brightness { level: b },
+                                );
                             }
                         }
                         prev_ab = ab;
@@ -1012,7 +1148,8 @@ pub fn run() {
                         let clip = read_clipboard_sequence();
                         if clip != 0 && prev_clip != 0 && clip != prev_clip {
                             let info = inspect_clipboard_preview();
-                            let _ = hud_handle.emit(
+                            let _ = hud_handle.emit_to(
+                                "notch",
                                 "isla://hud-event",
                                 SystemHudEvent::ClipboardCopied {
                                     preview: info.preview,
@@ -1039,7 +1176,7 @@ pub fn run() {
                             if let Ok(mut guard) = os_handle.state::<IslaAppState>().live_os.lock() {
                                 *guard = Some(current.clone());
                             }
-                            let _ = os_handle.emit("isla://live-state", &current);
+                            let _ = os_handle.emit_to("notch", "isla://live-state", &current);
                             last_snapshot = Some(current);
                         }
                         if lang_tick % 3 == 0 {
@@ -1080,6 +1217,7 @@ pub fn run() {
             stop_timer_chime_sound,
             update_notch_bounds,
             open_mini_app,
+            reveal_mini_app,
             resize_mini_window,
             get_google_account,
             save_google_oauth_client,

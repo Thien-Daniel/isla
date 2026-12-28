@@ -420,7 +420,11 @@ pub fn spawn(app: AppHandle, running: Arc<AtomicBool>) {
                                         Ok(activity_id) => {
                                             let snap = engine.snapshot();
                                             drop(engine);
-                                            let _ = app.emit("isla://notch-snapshot", &snap);
+                                            let _ = app.emit_to(
+                                                "notch",
+                                                "isla://notch-snapshot",
+                                                &snap,
+                                            );
                                             json_reply("200 OK", &IpcResponse::Ok { activity_id })
                                         }
                                         Err(err) => err,

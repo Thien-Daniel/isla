@@ -6,6 +6,7 @@ export type AppLang = "vi" | "en";
 export type AppLangPref = "auto" | AppLang;
 
 const LANG_STORAGE_KEY = "isla.app.lang.v1";
+const WACOS_LANG_CACHE_KEY = "isla.wacos.lang.v1";
 
 function detectSystemLang(): AppLang {
   if (typeof navigator !== "undefined") {
@@ -30,8 +31,17 @@ function readInitialLangPref(): AppLangPref {
   return "auto";
 }
 
+function readCachedWacosLang(): AppLang | null {
+  try {
+    const saved = localStorage.getItem(WACOS_LANG_CACHE_KEY);
+    return normalizeWacosLang(saved);
+  } catch {
+    return null;
+  }
+}
+
 const [appLangPref, setAppLangPrefSignal] = createSignal<AppLangPref>(readInitialLangPref());
-const [wacosLang, setWacosLangSignal] = createSignal<AppLang | null>(null);
+const [wacosLang, setWacosLangSignal] = createSignal<AppLang | null>(readCachedWacosLang());
 
 const appLang = createMemo<AppLang>(() => {
   const pref = appLangPref();
@@ -40,7 +50,15 @@ const appLang = createMemo<AppLang>(() => {
 });
 
 export function syncWacosLang(raw: string | null | undefined) {
-  setWacosLangSignal(normalizeWacosLang(raw));
+  const normalized = normalizeWacosLang(raw);
+  setWacosLangSignal(normalized);
+  try {
+    if (normalized) {
+      localStorage.setItem(WACOS_LANG_CACHE_KEY, normalized);
+    } else {
+      localStorage.removeItem(WACOS_LANG_CACHE_KEY);
+    }
+  } catch {}
 }
 
 if (typeof window !== "undefined") {

@@ -29,7 +29,28 @@ import {
   windDirectionLabel,
 } from "./weatherSources";
 import { tr } from "../../i18n";
+import { scheduleMiniAppReveal } from "../miniAppReady";
 import "./weather.css";
+
+const WEATHER_CACHE_KEY = "isla.weather.cache.v1";
+
+function loadCachedWeatherMap(): Record<string, WeatherData> {
+  try {
+    const raw = localStorage.getItem(WEATHER_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, WeatherData>;
+    }
+  } catch {}
+  return {};
+}
+
+function saveCachedWeatherMap(map: Record<string, WeatherData>) {
+  try {
+    localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(map));
+  } catch {}
+}
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -187,7 +208,7 @@ const FOG_BANDS = [
 ] as const;
 
 // Deterministic multi-depth raindrop particles (Apple Weather-style subtle falling streaks)
-const RAIN_DROPS = Array.from({ length: 28 }, (_, i) => {
+const RAIN_DROPS = Array.from({ length: 18 }, (_, i) => {
   const depth = i % 3; // 0 = far, 1 = mid, 2 = near
   const leftPct = ((i * 37 + 11) % 94) + 3;
   const heightPx = depth === 0 ? 15 + (i % 5) * 2 : depth === 1 ? 22 + (i % 6) * 2 : 28 + (i % 5) * 3;
@@ -255,8 +276,13 @@ export function WeatherApp() {
   const [sidebarOpen, setSidebarOpen] = createSignal<boolean>(true);
   const [hourlyMode, setHourlyMode] = createSignal<"temp" | "rain" | "wind">("temp");
 
-  const [weatherMap, setWeatherMap] = createSignal<Record<string, WeatherData>>({});
-  const [loading, setLoading] = createSignal<boolean>(true);
+  const initialWeatherCache = loadCachedWeatherMap();
+  const [weatherMap, setWeatherMap] = createSignal<Record<string, WeatherData>>(
+    initialWeatherCache
+  );
+  const [loading, setLoading] = createSignal<boolean>(
+    Object.keys(initialWeatherCache).length === 0
+  );
 
   const [searchQuery, setSearchQuery] = createSignal("");
   const [searchResults, setSearchResults] = createSignal<SavedCity[]>([]);
@@ -280,12 +306,17 @@ export function WeatherApp() {
     for (const item of entries) {
       if (item) next[item[0]] = item[1];
     }
-    setWeatherMap((prev) => ({ ...prev, ...next }));
+    setWeatherMap((prev) => {
+      const merged = { ...prev, ...next };
+      saveCachedWeatherMap(merged);
+      return merged;
+    });
     setLoading(false);
   }
 
   onMount(() => {
     document.title = "Thời tiết";
+    scheduleMiniAppReveal();
     void loadWeatherConfigWithKeys().then((fullCfg) => {
       setConfig(fullCfg);
       void refreshAll(fullCfg, cities());
@@ -347,7 +378,13 @@ export function WeatherApp() {
       saveCities(next);
       setSelectedId(city.id);
       void fetchWeatherForCity(city, config())
-        .then((data) => setWeatherMap((prev) => ({ ...prev, [city.id]: data })))
+        .then((data) =>
+          setWeatherMap((prev) => {
+            const merged = { ...prev, [city.id]: data };
+            saveCachedWeatherMap(merged);
+            return merged;
+          })
+        )
         .catch(() => {});
     }
     setSearchQuery("");

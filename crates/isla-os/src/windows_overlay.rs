@@ -20,7 +20,7 @@ use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED,
+    DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -48,12 +48,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
     IsIconic, IsWindow, IsWindowVisible, LoadImageW, SendMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
-    GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IMAGE_ICON,
-    LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, WM_SETICON, WS_CAPTION,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, ShowWindowAsync, GWLP_HWNDPARENT,
+    GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, GW_OWNER, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SW_SHOWNOACTIVATE, WM_SETICON, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::{
@@ -92,7 +93,7 @@ unsafe fn delete_shell_tab(hwnd: HWND) {
     }
 }
 
-unsafe fn enforce_stealth_styles(hwnd: HWND, passthrough: bool) {
+unsafe fn enforce_stealth_styles(hwnd: HWND, passthrough: bool, check_title: bool) {
     // 1. Keep hidden owner attached
     let owner = get_or_create_hidden_owner();
     if owner != 0 && GetWindow(hwnd, GW_OWNER).unwrap_or_default().0.is_null() {
@@ -100,7 +101,7 @@ unsafe fn enforce_stealth_styles(hwnd: HWND, passthrough: bool) {
     }
 
     // 2. Keep window title strictly empty so Mission Control / Alt+Tab / Dock skip it
-    if GetWindowTextLengthW(hwnd) > 0 {
+    if check_title && GetWindowTextLengthW(hwnd) > 0 {
         let _ = SetWindowTextW(hwnd, w!(""));
     }
 
@@ -147,7 +148,7 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
         let clean_style = (style & !strip_mask) | (WS_POPUP.0 as isize);
         let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, clean_style);
 
-        enforce_stealth_styles(hwnd, true);
+        enforce_stealth_styles(hwnd, true, true);
 
         let flag_true: u32 = 1;
         let _ = DwmSetWindowAttribute(
@@ -174,7 +175,7 @@ pub fn configure_notch_overlay_hwnd(raw_hwnd: isize) {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
         );
-        enforce_stealth_styles(hwnd, true);
+        enforce_stealth_styles(hwnd, true, true);
         delete_shell_tab(hwnd);
     }
 }
@@ -255,6 +256,9 @@ pub fn apply_mini_app_icon_hwnd(raw_hwnd: isize, icon_path: &str) {
     }
     let hwnd = HWND(raw_hwnd as *mut c_void);
     unsafe {
+        if !IsWindow(hwnd).as_bool() {
+            return;
+        }
         if let Some((hbig, hsmall)) = load_or_cache_hicons(icon_path) {
             let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(hbig));
             let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(hsmall));
@@ -277,6 +281,9 @@ pub fn configure_mini_app_hwnd(
     }
     let hwnd = HWND(raw_hwnd as *mut c_void);
     unsafe {
+        if !IsWindow(hwnd).as_bool() {
+            return;
+        }
         // 1. Ensure standard top-level taskbar entry (never grouped as a tool window)
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let desired_ex = (ex | WS_EX_APPWINDOW.0 as isize)
@@ -284,6 +291,15 @@ pub fn configure_mini_app_hwnd(
             & !(WS_EX_NOACTIVATE.0 as isize);
         if desired_ex != ex {
             let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND::default(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
         }
         let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
 
@@ -314,18 +330,59 @@ pub fn configure_mini_app_hwnd(
     }
 }
 
+/// Cloaks or uncloaks a window via DWM (`DWMWA_CLOAK`) so WebView2 can render its first frame
+/// invisibly without showing an unpainted white/transparent flash.
+pub fn set_window_cloaked(raw_hwnd: isize, cloaked: bool) -> bool {
+    if raw_hwnd == 0 {
+        return false;
+    }
+    let hwnd = HWND(raw_hwnd as *mut c_void);
+    unsafe {
+        if !IsWindow(hwnd).as_bool() {
+            return false;
+        }
+        let val: u32 = if cloaked { 1 } else { 0 };
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK,
+            &val as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        )
+        .is_ok()
+    }
+}
+
+/// Shows a window without stealing keyboard focus (used while cloaked so WebView2 paints offscreen).
+pub fn show_window_no_activate(raw_hwnd: isize) {
+    if raw_hwnd == 0 {
+        return;
+    }
+    let hwnd = HWND(raw_hwnd as *mut c_void);
+    unsafe {
+        if !IsWindow(hwnd).as_bool() {
+            return;
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
 /// Reliably brings a Mini-App window to the very front and gives it keyboard focus,
-/// even when launched from the `WS_EX_NOACTIVATE` Notch overlay (bypassing Windows' background
-/// focus lock cleanly via brief thread input attachment & Z-order promotion).
+/// even when launched from the `WS_EX_NOACTIVATE` Notch overlay (attaching foreground and target
+/// thread inputs first, and only using a topmost pulse if `SetForegroundWindow` didn't take).
 pub fn bring_mini_app_to_front(raw_hwnd: isize) {
     if raw_hwnd == 0 {
         return;
     }
     let hwnd = HWND(raw_hwnd as *mut c_void);
     unsafe {
+        if !IsWindow(hwnd).as_bool() {
+            return;
+        }
+        let _ = set_window_cloaked(raw_hwnd, false);
+
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
-        } else {
+        } else if !IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
 
@@ -335,36 +392,57 @@ pub fn bring_mini_app_to_front(raw_hwnd: isize) {
         } else {
             0
         };
+        let target_tid = GetWindowThreadProcessId(hwnd, None);
         let cur_tid = GetCurrentThreadId();
-        let attached = fg_tid != 0
+        let attached_fg = fg_tid != 0
             && fg_tid != cur_tid
             && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+        let attached_target = target_tid != 0
+            && target_tid != cur_tid
+            && target_tid != fg_tid
+            && AttachThreadInput(cur_tid, target_tid, true).as_bool();
 
-        // Brief topmost pulse ensures Z-order rises cleanly above other regular windows
         let _ = SetWindowPos(
             hwnd,
-            HWND_TOPMOST,
+            HWND_TOP,
             0,
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            SWP_NOMOVE | SWP_NOSIZE,
         );
-        let _ = SetWindowPos(
-            hwnd,
-            HWND_NOTOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
-
         let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(hwnd);
 
-        if attached {
+        // Only pulse HWND_TOPMOST/HWND_NOTOPMOST if Windows foreground lock prevented activation
+        if GetForegroundWindow() != hwnd {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(hwnd);
+        }
+
+        if attached_target {
+            let _ = AttachThreadInput(cur_tid, target_tid, false);
+        }
+        if attached_fg {
             let _ = AttachThreadInput(cur_tid, fg_tid, false);
         }
     }
@@ -503,8 +581,8 @@ pub fn tick_overlay_cursor(
 
         if hide_state.hidden {
             if IsWindowVisible(hwnd).as_bool() {
-                enforce_stealth_styles(hwnd, true);
-                let _ = ShowWindow(hwnd, SW_HIDE);
+                enforce_stealth_styles(hwnd, true, false);
+                let _ = ShowWindowAsync(hwnd, SW_HIDE);
             }
             return OverlayTickResult {
                 cursor_inside: false,
@@ -517,8 +595,8 @@ pub fn tick_overlay_cursor(
 
         if hide_state.active_mode != OverlayDisplayMode::None {
             if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                enforce_stealth_styles(hwnd, true);
+                let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+                enforce_stealth_styles(hwnd, true, false);
                 let _ = SetWindowPos(
                     hwnd,
                     HWND_TOPMOST,
@@ -526,12 +604,14 @@ pub fn tick_overlay_cursor(
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS,
                 );
                 delete_shell_tab(hwnd);
             } else {
-                enforce_stealth_styles(hwnd, true);
-                if mode_transition.is_some() || (*tick_counter % 6 == 0) {
+                enforce_stealth_styles(hwnd, true, false);
+                if mode_transition.is_some()
+                    || (*tick_counter % 20 == 0 && needs_topmost_reassert(hwnd))
+                {
                     let _ = SetWindowPos(
                         hwnd,
                         HWND_TOPMOST,
@@ -539,7 +619,7 @@ pub fn tick_overlay_cursor(
                         0,
                         0,
                         0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
                     );
                 }
             }
@@ -554,15 +634,26 @@ pub fn tick_overlay_cursor(
 
         // Re-purge shell tab shortly after WebView2 finishes loading (ticks 15, 60, and periodically)
         if *tick_counter == 15 || *tick_counter == 60 || (*tick_counter % 200 == 0) {
-            enforce_stealth_styles(hwnd, currently_passthrough);
+            enforce_stealth_styles(hwnd, currently_passthrough, true);
             delete_shell_tab(hwnd);
         }
 
+        // Cache foreground desktop-shell check so we only call OpenProcess when foreground HWND changes
+        let fg = GetForegroundWindow();
+        let fg_raw = fg.0 as isize;
+        if fg_raw != hide_state.last_fg_hwnd {
+            let is_shell = is_desktop_shell_hwnd(fg);
+            hide_state.last_fg_hwnd = fg_raw;
+            hide_state.last_fg_is_desktop_shell = is_shell;
+            if is_shell {
+                hide_state.retop_burst_ticks = 6;
+            }
+        }
+
         // Check if Win+D or Alt+Tab shell pushed us down / minimized us
-        let desktop_or_shell_fg = is_desktop_or_shell_foreground();
         if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            enforce_stealth_styles(hwnd, currently_passthrough);
+            let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+            enforce_stealth_styles(hwnd, currently_passthrough, true);
             let _ = SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -570,11 +661,26 @@ pub fn tick_overlay_cursor(
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS,
             );
             delete_shell_tab(hwnd);
-        } else if desktop_or_shell_fg || (*tick_counter % 6 == 0) {
-            enforce_stealth_styles(hwnd, currently_passthrough);
+        } else if hide_state.retop_burst_ticks > 0 {
+            let remaining = hide_state.retop_burst_ticks.saturating_sub(1);
+            hide_state.retop_burst_ticks = remaining;
+            if matches!(remaining, 5 | 2 | 0) {
+                enforce_stealth_styles(hwnd, currently_passthrough, false);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                );
+            }
+        } else if *tick_counter % 40 == 0 && needs_topmost_reassert(hwnd) {
+            enforce_stealth_styles(hwnd, currently_passthrough, false);
             let _ = SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -582,7 +688,7 @@ pub fn tick_overlay_cursor(
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
             );
         }
 
@@ -614,7 +720,7 @@ pub fn tick_overlay_cursor(
 
         let want_passthrough = !inside;
         if want_passthrough != currently_passthrough {
-            enforce_stealth_styles(hwnd, want_passthrough);
+            enforce_stealth_styles(hwnd, want_passthrough, false);
         }
 
         let left_down = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
@@ -994,7 +1100,7 @@ fn is_ignored_shell_class(class_name: &str) -> bool {
         || lower.contains("alttab")
 }
 
-fn is_ignored_shell_exe(exe: &str) -> bool {
+fn is_desktop_shell_exe(exe: &str) -> bool {
     exe == "explorer.exe"
         || exe == "shellexperiencehost.exe"
         || exe == "startmenuexperiencehost.exe"
@@ -1002,11 +1108,16 @@ fn is_ignored_shell_exe(exe: &str) -> bool {
         || exe == "searchapp.exe"
         || exe == "lockapp.exe"
         || exe == "dwm.exe"
+        || exe == "wacosshell.exe"
+        || exe.contains("mydock")
+        || exe.contains("seelen")
+}
+
+fn is_ignored_shell_exe(exe: &str) -> bool {
+    is_desktop_shell_exe(exe)
         || exe == "isla.exe"
         || exe == "isla-desktop.exe"
         || exe.contains("wacos")
-        || exe.contains("mydock")
-        || exe.contains("seelen")
 }
 
 unsafe fn hwnd_exe_paths(hwnd: HWND) -> Option<(String, String)> {
@@ -1038,8 +1149,7 @@ unsafe fn hwnd_exe_basename(hwnd: HWND) -> Option<String> {
     hwnd_exe_paths(hwnd).map(|(_, base)| base)
 }
 
-unsafe fn is_desktop_or_shell_foreground() -> bool {
-    let fg = GetForegroundWindow();
+unsafe fn is_desktop_shell_hwnd(fg: HWND) -> bool {
     if fg.0.is_null() {
         return true;
     }
@@ -1052,9 +1162,37 @@ unsafe fn is_desktop_or_shell_foreground() -> bool {
         }
     }
     if let Some(exe) = hwnd_exe_basename(fg) {
-        if is_ignored_shell_exe(&exe) {
+        if is_desktop_shell_exe(&exe) {
             return true;
         }
+    }
+    false
+}
+
+unsafe fn needs_topmost_reassert(hwnd: HWND) -> bool {
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & (WS_EX_TOPMOST.0 as isize)) == 0 {
+        return true;
+    }
+    let mut cur = hwnd;
+    let mut class_buf = [0u16; 64];
+    for _ in 0..8 {
+        let Ok(prev) = GetWindow(cur, GW_HWNDPREV) else {
+            break;
+        };
+        if prev.0.is_null() {
+            break;
+        }
+        if IsWindowVisible(prev).as_bool() {
+            let len = GetClassNameW(prev, &mut class_buf);
+            if len > 0 {
+                let name = String::from_utf16_lossy(&class_buf[..len as usize]);
+                if is_ignored_shell_class(&name) {
+                    return true;
+                }
+            }
+        }
+        cur = prev;
     }
     false
 }
@@ -1344,5 +1482,20 @@ mod tests {
                 silent: false,
             })
         );
+    }
+
+    #[test]
+    fn desktop_shell_vs_ignored_exe_classification() {
+        assert!(!is_desktop_shell_exe("isla.exe"));
+        assert!(!is_desktop_shell_exe("isla-desktop.exe"));
+        assert!(!is_desktop_shell_exe("wacoscalculator.exe"));
+        assert!(is_desktop_shell_exe("wacosshell.exe"));
+        assert!(is_desktop_shell_exe("explorer.exe"));
+
+        assert!(is_ignored_shell_exe("isla.exe"));
+        assert!(is_ignored_shell_exe("isla-desktop.exe"));
+        assert!(is_ignored_shell_exe("wacoscalculator.exe"));
+        assert!(is_ignored_shell_exe("wacosshell.exe"));
+        assert!(is_ignored_shell_exe("explorer.exe"));
     }
 }

@@ -927,14 +927,24 @@ export function NotchShell() {
     if (!IS_TAURI) return;
     window.cancelAnimationFrame(boundsRafId);
     const start = performance.now();
+    let lastBounds: { x: number; y: number; width: number; height: number } | null = null;
 
     const step = (now: number) => {
       if (clusterRef) {
         const r = clusterRef.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
-          void invoke("update_notch_bounds", {
-            bounds: { x: r.left, y: r.top, width: r.width, height: r.height },
-          }).catch(() => {});
+          const changed =
+            !lastBounds ||
+            Math.abs(r.left - lastBounds.x) >= 0.5 ||
+            Math.abs(r.top - lastBounds.y) >= 0.5 ||
+            Math.abs(r.width - lastBounds.width) >= 0.5 ||
+            Math.abs(r.height - lastBounds.height) >= 0.5;
+          if (changed) {
+            lastBounds = { x: r.left, y: r.top, width: r.width, height: r.height };
+            void invoke("update_notch_bounds", {
+              bounds: lastBounds,
+            }).catch(() => {});
+          }
         }
       }
       if (now - start < durationMs) {

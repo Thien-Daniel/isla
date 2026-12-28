@@ -1,7 +1,12 @@
-import { Match, Switch, createSignal, onCleanup, onMount } from "solid-js";
+import { Match, Suspense, Switch, createSignal, lazy, onCleanup, onMount } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { NotchShell } from "./notch/NotchShell";
-import { MiniAppPlaceholder } from "./mini-apps/MiniAppPlaceholder";
+
+const NotchShell = lazy(() =>
+  import("./notch/NotchShell").then((m) => ({ default: m.NotchShell }))
+);
+const MiniAppPlaceholder = lazy(() =>
+  import("./mini-apps/MiniAppPlaceholder").then((m) => ({ default: m.MiniAppPlaceholder }))
+);
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -32,13 +37,15 @@ export default function App() {
   });
 
   return (
-    <Switch fallback={<NotchShell />}>
-      <Match when={route() === "#notch"}>
-        <NotchShell />
-      </Match>
-      <Match when={route().startsWith("#app/")}>
-        <MiniAppPlaceholder appId={route().replace("#app/", "")} />
-      </Match>
-    </Switch>
+    <Suspense fallback={null}>
+      <Switch fallback={<NotchShell />}>
+        <Match when={route() === "#notch"}>
+          <NotchShell />
+        </Match>
+        <Match when={route().startsWith("#app/")}>
+          <MiniAppPlaceholder appId={route().replace("#app/", "")} />
+        </Match>
+      </Switch>
+    </Suspense>
   );
 }

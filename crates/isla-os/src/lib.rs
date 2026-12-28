@@ -92,6 +92,9 @@ pub struct OverlayHideState {
     /// HWNDs already notified for their current fullscreen/gaming session:
     /// hwnd -> (mode, optional timestamp since observed non-fullscreen in foreground)
     pub notified_hwnds: HashMap<isize, (OverlayDisplayMode, Option<Instant>)>,
+    pub last_fg_hwnd: isize,
+    pub last_fg_is_desktop_shell: bool,
+    pub retop_burst_ticks: u8,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -662,6 +665,29 @@ pub fn bring_mini_app_to_front(raw_hwnd: isize) {
     #[cfg(windows)]
     {
         windows_overlay::bring_mini_app_to_front(raw_hwnd);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = raw_hwnd;
+    }
+}
+
+pub fn set_window_cloaked(raw_hwnd: isize, cloaked: bool) -> bool {
+    #[cfg(windows)]
+    {
+        windows_overlay::set_window_cloaked(raw_hwnd, cloaked)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (raw_hwnd, cloaked);
+        false
+    }
+}
+
+pub fn show_window_no_activate(raw_hwnd: isize) {
+    #[cfg(windows)]
+    {
+        windows_overlay::show_window_no_activate(raw_hwnd);
     }
     #[cfg(not(windows))]
     {
