@@ -15,7 +15,7 @@ use isla_auth::{
     sync_google_workspace_data, AccountProfile, GoogleAuthStatus, GoogleSyncSnapshot,
     WeatherApiKeys,
 };
-use isla_core::{NotchEngine, NotchSnapshot, SpringPhysics};
+use isla_core::{NotchEngine, NotchSnapshot, PopupPrefs, SpringPhysics};
 use isla_os::{
     apply_mini_app_icon_hwnd, bring_mini_app_to_front, configure_mini_app_hwnd,
     configure_notch_overlay_hwnd, inspect_clipboard_preview, is_discord_starting_up,
@@ -153,14 +153,92 @@ fn wacos_app_exe(id: MiniAppId) -> Option<&'static str> {
     }
 }
 
+fn popup_prefs_store_path() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        return std::env::var_os("LOCALAPPDATA")
+            .map(|d| std::path::PathBuf::from(d).join("iSla").join("popup-prefs.json"));
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|h| std::path::PathBuf::from(h).join(".local").join("share"))
+            })
+            .map(|d| d.join("iSla").join("popup-prefs.json"))
+    }
+}
+
+fn load_popup_prefs() -> PopupPrefs {
+    let Some(path) = popup_prefs_store_path() else {
+        return PopupPrefs::default();
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => match serde_json::from_str::<PopupPrefs>(&raw) {
+            Ok(prefs) => prefs,
+            Err(e) => {
+                tracing::warn!("failed to parse popup prefs {}: {e}", path.display());
+                PopupPrefs::default()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => PopupPrefs::default(),
+        Err(e) => {
+            tracing::warn!("failed to read popup prefs {}: {e}", path.display());
+            PopupPrefs::default()
+        }
+    }
+}
+
+fn save_popup_prefs(prefs: PopupPrefs) {
+    let Some(path) = popup_prefs_store_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            tracing::warn!("failed to create popup prefs dir {}: {e}", parent.display());
+            return;
+        }
+    }
+    match serde_json::to_string_pretty(&prefs) {
+        Ok(json) => {
+            if let Err(e) = std::fs::write(&path, json) {
+                tracing::warn!("failed to write popup prefs {}: {e}", path.display());
+            }
+        }
+        Err(e) => tracing::warn!("failed to serialize popup prefs: {e}"),
+    }
+}
+
 pub struct IslaAppState {
     pub engine: Mutex<NotchEngine>,
     pub live_os: Mutex<Option<LiveOsSnapshot>>,
     pub hit_bounds: Arc<Mutex<NotchHitBounds>>,
     pub hide_on_fullscreen: Arc<AtomicBool>,
     pub wacos_mode: Arc<AtomicBool>,
+    pub popup_prefs: Arc<Mutex<PopupPrefs>>,
     pub pending_mini_reveals: Arc<Mutex<HashSet<String>>>,
     pub running: Arc<AtomicBool>,
+}
+
+#[tauri::command]
+fn get_popup_prefs(state: State<'_, IslaAppState>) -> PopupPrefs {
+    state.popup_prefs.lock().map(|g| *g).unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_popup_prefs(
+    app: AppHandle,
+    state: State<'_, IslaAppState>,
+    prefs: PopupPrefs,
+) -> PopupPrefs {
+    if let Ok(mut guard) = state.popup_prefs.lock() {
+        *guard = prefs;
+    }
+    save_popup_prefs(prefs);
+    let _ = app.emit("isla://popup-prefs", prefs);
+    prefs
 }
 
 #[tauri::command]
@@ -975,6 +1053,8 @@ pub fn run() {
     let hit_bounds = Arc::new(Mutex::new(NotchHitBounds::default()));
     let hide_on_fullscreen = Arc::new(AtomicBool::new(true));
     let wacos_mode = Arc::new(AtomicBool::new(wacos_bin_dir().is_some()));
+    let initial_popup_prefs = load_popup_prefs();
+    let popup_prefs = Arc::new(Mutex::new(initial_popup_prefs));
 
     let running_for_shortcut = Arc::clone(&running);
     let running_for_poller = Arc::clone(&running);
@@ -983,6 +1063,7 @@ pub fn run() {
     let running_for_ipc = Arc::clone(&running);
     let bounds_for_cursor = Arc::clone(&hit_bounds);
     let hide_fs_for_cursor = Arc::clone(&hide_on_fullscreen);
+    let popup_prefs_for_hud = Arc::clone(&popup_prefs);
 
     tauri::Builder::default()
         .manage(IslaAppState {
@@ -991,6 +1072,7 @@ pub fn run() {
             hit_bounds,
             hide_on_fullscreen,
             wacos_mode,
+            popup_prefs,
             pending_mini_reveals: Arc::new(Mutex::new(HashSet::new())),
             running,
         })
@@ -1072,7 +1154,11 @@ pub fn run() {
                 .name("isla-hud-watcher".into())
                 .spawn(move || {
                     let mut prev_ab = poll_audio_and_brightness();
-                    let mut prev_clip = read_clipboard_sequence();
+                    let mut prev_clip = if initial_popup_prefs.clipboard {
+                        read_clipboard_sequence()
+                    } else {
+                        0
+                    };
                     let mut kb_poller = KeyboardHudPoller::default();
                     let _ = is_volume_key_pressed();
                     let mut endpoint_switch_suppress_until: Option<Instant> = None;
@@ -1083,14 +1169,38 @@ pub fn run() {
                         std::thread::sleep(Duration::from_millis(35));
                         tick = tick.wrapping_add(1);
 
-                        if is_volume_key_pressed() {
+                        let prefs = popup_prefs_for_hud
+                            .lock()
+                            .map(|g| *g)
+                            .unwrap_or_default();
+
+                        if (prefs.volume || prefs.mute) && is_volume_key_pressed() {
                             recent_vol_key_until =
                                 Some(Instant::now() + Duration::from_millis(650));
                         }
 
                         // Fast 28Hz Keyboard HUD polling (CapsLock, Input Language, Arrow Keys)
-                        for kb_ev in kb_poller.poll() {
-                            let _ = hud_handle.emit_to("notch", "isla://hud-event", &kb_ev);
+                        if prefs.any_keyboard_hud_enabled() {
+                            for kb_ev in kb_poller.poll() {
+                                let should_emit = match &kb_ev {
+                                    SystemHudEvent::CapsLock { .. } => prefs.caps_lock,
+                                    SystemHudEvent::Language { .. } => prefs.language,
+                                    SystemHudEvent::ArrowKey { win_snap, .. } => {
+                                        if *win_snap {
+                                            prefs.window_snap
+                                        } else {
+                                            prefs.arrow_keys
+                                        }
+                                    }
+                                    _ => true,
+                                };
+                                if should_emit {
+                                    let _ = hud_handle.emit_to("notch", "isla://hud-event", &kb_ev);
+                                }
+                            }
+                        } else {
+                            // Reset poller so re-enabling does not emit stale transitions
+                            kb_poller = KeyboardHudPoller::default();
                         }
 
                         // ~14Hz Volume, Mute, Brightness & Clipboard polling
@@ -1111,16 +1221,18 @@ pub fn run() {
                                 || is_discord_starting_up();
                             if !suppressed || user_key {
                                 if ab.muted != prev_ab.muted {
-                                    let _ = hud_handle.emit_to(
-                                        "notch",
-                                        "isla://hud-event",
-                                        SystemHudEvent::Mute {
-                                            muted: ab.muted,
-                                            level: ab.volume_percent,
-                                            user_triggered: user_key,
-                                        },
-                                    );
-                                } else {
+                                    if prefs.mute {
+                                        let _ = hud_handle.emit_to(
+                                            "notch",
+                                            "isla://hud-event",
+                                            SystemHudEvent::Mute {
+                                                muted: ab.muted,
+                                                level: ab.volume_percent,
+                                                user_triggered: user_key,
+                                            },
+                                        );
+                                    }
+                                } else if prefs.volume {
                                     let _ = hud_handle.emit_to(
                                         "notch",
                                         "isla://hud-event",
@@ -1134,7 +1246,7 @@ pub fn run() {
                             }
                         }
 
-                        if ab.brightness_percent != prev_ab.brightness_percent {
+                        if prefs.brightness && ab.brightness_percent != prev_ab.brightness_percent {
                             if let Some(b) = ab.brightness_percent {
                                 let _ = hud_handle.emit_to(
                                     "notch",
@@ -1145,19 +1257,24 @@ pub fn run() {
                         }
                         prev_ab = ab;
 
-                        let clip = read_clipboard_sequence();
-                        if clip != 0 && prev_clip != 0 && clip != prev_clip {
-                            let info = inspect_clipboard_preview();
-                            let _ = hud_handle.emit_to(
-                                "notch",
-                                "isla://hud-event",
-                                SystemHudEvent::ClipboardCopied {
-                                    preview: info.preview,
-                                    is_italic_kind: info.is_italic_kind,
-                                },
-                            );
+                        if prefs.clipboard {
+                            let clip = read_clipboard_sequence();
+                            if clip != 0 && prev_clip != 0 && clip != prev_clip {
+                                let info = inspect_clipboard_preview();
+                                let _ = hud_handle.emit_to(
+                                    "notch",
+                                    "isla://hud-event",
+                                    SystemHudEvent::ClipboardCopied {
+                                        preview: info.preview,
+                                        is_italic_kind: info.is_italic_kind,
+                                    },
+                                );
+                            }
+                            prev_clip = clip;
+                        } else {
+                            // Never touch Win32 OpenClipboard / clipboard sequence when disabled
+                            prev_clip = 0;
                         }
-                        prev_clip = clip;
                     }
                 })
                 .ok();
@@ -1208,6 +1325,8 @@ pub fn run() {
             set_hide_on_fullscreen,
             get_wacos_mode,
             set_wacos_mode,
+            get_popup_prefs,
+            set_popup_prefs,
             toggle_system_capslock,
             switch_system_language,
             set_system_volume,

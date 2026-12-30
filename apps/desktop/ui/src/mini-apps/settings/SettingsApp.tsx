@@ -18,6 +18,13 @@ import {
   RemindersAppIcon,
 } from "../../notch/AppIcons";
 import { setAppLang, tr, useAppLang, useAppLangPref, useWacosLang } from "../../i18n";
+import {
+  PopupPrefKey,
+  countEnabledPopups,
+  setAllPopupPrefs,
+  setPopupPref,
+  usePopupPrefs,
+} from "../../popupPrefs";
 import { scheduleMiniAppReveal } from "../miniAppReady";
 import "./settings.css";
 
@@ -54,7 +61,7 @@ interface WacosModeStatus {
 type SettingsTab =
   | "account"
   | "notch"
-  | "huds"
+  | "popups"
   | "audio"
   | "weather"
   | "apps"
@@ -62,6 +69,175 @@ type SettingsTab =
   | "general";
 
 const HIDDEN_IN_WACOS: ReadonlySet<SettingsTab> = new Set(["account", "weather", "apps"]);
+
+interface PopupToggleDef {
+  key: PopupPrefKey;
+  viTitle: string;
+  enTitle: string;
+  viSub: string;
+  enSub: string;
+}
+
+interface PopupGroupDef {
+  viTitle: string;
+  enTitle: string;
+  items: PopupToggleDef[];
+}
+
+const POPUP_GROUPS: PopupGroupDef[] = [
+  {
+    viTitle: "Clipboard & Bàn phím",
+    enTitle: "Clipboard & Keyboard",
+    items: [
+      {
+        key: "clipboard",
+        viTitle: "Clipboard Copy (Ctrl+C)",
+        enTitle: "Clipboard Copy (Ctrl+C)",
+        viSub:
+          "Tắt hoàn toàn theo dõi sao chép & không gọi Win32 OpenClipboard (hữu ích nếu bị lỗi copy/paste)",
+        enSub:
+          "Completely disables copy watching & never calls Win32 OpenClipboard (fixes copy/paste conflicts)",
+      },
+      {
+        key: "caps_lock",
+        viTitle: "CapsLock",
+        enTitle: "CapsLock",
+        viSub: "Hiện pop-up khi bật hoặc tắt phím CapsLock",
+        enSub: "Show popup when CapsLock is turned on or off",
+      },
+      {
+        key: "language",
+        viTitle: "Chuyển ngôn ngữ bàn phím",
+        enTitle: "Input Language Switch",
+        viSub: "Hiện mã ngôn ngữ khi bấm Win + Space / Alt + Shift / Ctrl + Shift",
+        enSub: "Show language HUD on Win + Space / Alt + Shift / Ctrl + Shift",
+      },
+      {
+        key: "arrow_keys",
+        viTitle: "Phím mũi tên",
+        enTitle: "Arrow Keys",
+        viSub: "Hiện 4 mũi tên điều hướng khi bấm ← ↑ ↓ →",
+        enSub: "Show directional arrow HUD when pressing ← ↑ ↓ →",
+      },
+      {
+        key: "window_snap",
+        viTitle: "Chia vị trí cửa sổ (Win + Mũi tên)",
+        enTitle: "Window Snap (Win + Arrows)",
+        viSub: "Hiện 4 biểu tượng vị trí cửa sổ khi chia màn hình, phóng to hoặc thu nhỏ",
+        enSub: "Show 4 snap-zone icons when tiling, maximizing, or minimizing windows",
+      },
+    ],
+  },
+  {
+    viTitle: "Âm thanh, Màn hình, Pin & Mạng",
+    enTitle: "Audio, Display, Battery & Network",
+    items: [
+      {
+        key: "volume",
+        viTitle: "Âm lượng (Volume)",
+        enTitle: "Volume",
+        viSub: "Hiện thanh trượt âm lượng khi thay đổi loa hệ thống",
+        enSub: "Show volume slider popup when system volume changes",
+      },
+      {
+        key: "mute",
+        viTitle: "Im lặng (SilentMode / Mute)",
+        enTitle: "SilentMode / Mute",
+        viSub: "Hiện chuông báo khi bật hoặc tắt tiếng hệ thống",
+        enSub: "Show mute bell popup when audio is muted or unmuted",
+      },
+      {
+        key: "brightness",
+        viTitle: "Độ sáng màn hình",
+        enTitle: "Display Brightness",
+        viSub: "Hiện thanh độ sáng khi điều chỉnh đèn nền laptop",
+        enSub: "Show brightness slider popup when display brightness changes",
+      },
+      {
+        key: "battery_charging",
+        viTitle: "Cắm sạc pin",
+        enTitle: "Battery Charging",
+        viSub: "Hiện thông báo xanh lá khi cắm bộ sạc",
+        enSub: "Show green charging popup when power is plugged in",
+      },
+      {
+        key: "low_battery",
+        viTitle: "Cảnh báo pin yếu (≤ 20% / 10%)",
+        enTitle: "Low Battery Alert (≤ 20% / 10%)",
+        viSub: "Hiện cảnh báo đỏ khi pin xuống ngưỡng 20% hoặc 10%",
+        enSub: "Show red low battery alert at 20% or 10%",
+      },
+      {
+        key: "wifi",
+        viTitle: "Wi-Fi / Kết nối mạng",
+        enTitle: "Wi-Fi / Network Status",
+        viSub: "Hiện thẻ thông báo khi kết nối hoặc mất mạng Wi-Fi",
+        enSub: "Show popup when Wi-Fi connects or disconnects",
+      },
+      {
+        key: "airplane_mode",
+        viTitle: "Chế độ máy bay",
+        enTitle: "Airplane Mode",
+        viSub: "Hiện cảnh báo khi bật hoặc tắt Chế độ máy bay",
+        enSub: "Show popup when Airplane Mode is toggled",
+      },
+    ],
+  },
+  {
+    viTitle: "Quyền riêng tư, Tai nghe & Hoạt động",
+    enTitle: "Privacy, Devices & Live Activities",
+    items: [
+      {
+        key: "privacy",
+        viTitle: "Cảnh báo quyền riêng tư (chấm màu)",
+        enTitle: "Privacy Alerts (Color Dots)",
+        viSub: "Ẩn/hiện chấm màu xanh lá (Camera), cam (Mic), xanh dương (Vị trí) và pop-up In Use",
+        enSub: "Show/hide green (Camera), orange (Mic), blue (Location) dots and In Use popup",
+      },
+      {
+        key: "bluetooth",
+        viTitle: "Pop-up Tai nghe Bluetooth & % Pin",
+        enTitle: "Bluetooth Earbuds & Battery Popup",
+        viSub: "Tự hiện thẻ kết nối tai nghe 3D và vòng pin khi kết nối Bluetooth",
+        enSub: "Auto-show earbuds connection card and battery ring on Bluetooth connect",
+      },
+      {
+        key: "meeting",
+        viTitle: "Cuộc họp trực tuyến (Zoom / Meet / Discord)",
+        enTitle: "Live Meetings (Zoom / Meet / Discord)",
+        viSub: "Tự hiện thẻ điều khiển cuộc gọi và vòng tròn cuộc gọi bên trái đảo",
+        enSub: "Auto-show call controls card and compact call bubble on the left",
+      },
+      {
+        key: "media",
+        viTitle: "Hoạt động Media (SMTC)",
+        enTitle: "Media Live Activity (SMTC)",
+        viSub: "Tự hiện bìa nhạc & sóng âm thu gọn khi phát nhạc (bấm đảo vẫn mở Playdeck)",
+        enSub: "Auto-show compact artwork & waveform during playback (clicking island still opens Playdeck)",
+      },
+    ],
+  },
+  {
+    viTitle: "Hệ thống & Chế độ hiển thị",
+    enTitle: "System & Display Modes",
+    items: [
+      {
+        key: "fullscreen_mode",
+        viTitle: "Pop-up Full Screen / Gaming Mode",
+        enTitle: "Full Screen / Gaming Mode Banner",
+        viSub: "Tắt vẫn tự ẩn đảo khi vào toàn màn hình (theo công tắc bên Dynamic Island) nhưng không hiện banner báo",
+        enSub: "When off, auto-hide in fullscreen still works silently without showing the mode banner",
+      },
+      {
+        key: "welcome",
+        viTitle: "Welcome to iSla (Khởi động / Mở khóa / Khóa máy)",
+        enTitle: "Welcome to iSla (Startup / Unlock / Lock)",
+        viSub: "Hiện hiệu ứng chữ viết tay chào mừng khi mở app hoặc khóa/mở khóa Windows",
+        enSub: "Show handwritten greeting animation on launch or Windows lock/unlock",
+      },
+    ],
+  },
+];
 
 function GoogleGLogo(props: { size?: number }) {
   const s = () => props.size ?? 18;
@@ -120,13 +296,14 @@ const NAV_ITEMS: Array<{
     keywords: "notch dynamic island fullscreen media bluetooth privacy welcome",
   },
   {
-    id: "huds",
-    vi: "HUD & Phím tắt",
-    en: "HUDs & Shortcuts",
+    id: "popups",
+    vi: "Pop-up trên Đảo",
+    en: "Island Popups",
     group: 1,
-    iconBg: "#ff9f0a",
-    glyph: "⌨",
-    keywords: "hud capslock language win arrow snap clipboard copy",
+    iconBg: "#ff453a",
+    glyph: "✦",
+    keywords:
+      "popup pop-up hud copy paste clipboard capslock language arrow snap volume mute silent brightness battery charging wifi airplane privacy color mau bluetooth tai nghe earbuds call meeting media welcome fullscreen gaming",
   },
   {
     id: "audio",
@@ -229,6 +406,8 @@ export function SettingsApp() {
   const lang = useAppLang();
   const langPref = useAppLangPref();
   const wacosLang = useWacosLang();
+  const popupPrefs = usePopupPrefs();
+  const popupCount = createMemo(() => countEnabledPopups(popupPrefs()));
 
   createEffect(() => {
     document.title = tr("Cài đặt", "Settings");
@@ -283,9 +462,12 @@ export function SettingsApp() {
     scheduleMiniAppReveal();
     let savedWacosOverride: boolean | null = null;
     try {
-      const requestedTab = localStorage.getItem("isla.settings.initial_tab") as SettingsTab | null;
-      if (requestedTab) {
+      const requestedTabRaw = localStorage.getItem("isla.settings.initial_tab");
+      if (requestedTabRaw) {
         localStorage.removeItem("isla.settings.initial_tab");
+        const requestedTab = (
+          requestedTabRaw === "huds" ? "popups" : requestedTabRaw
+        ) as SettingsTab;
         setHistoryStack([requestedTab]);
         setHistoryIdx(0);
       }
@@ -548,7 +730,7 @@ export function SettingsApp() {
 
   function previewWelcomeHud() {
     if (IS_TAURI) {
-      void invoke("trigger_welcome_hud", { reason: "unlock" }).catch(() => {});
+      void invoke("trigger_welcome_hud", { reason: "preview" }).catch(() => {});
     }
   }
 
@@ -959,28 +1141,37 @@ export function SettingsApp() {
                 </div>
               </div>
 
-              <div class="set-group-title">Hoạt động trực tiếp (Live Activities)</div>
+              <div class="set-group-title" style={{ display: "flex", "align-items": "center", "justify-content": "space-between", "padding-right": "4px" }}>
+                <span>{tr("Hoạt động trực tiếp (Live Activities)", "Live Activities")}</span>
+                <button class="set-pill-btn" onClick={() => navigateTo("popups")}>
+                  {tr("Quản lý Pop-up...", "Manage Popups...")}
+                </button>
+              </div>
               <div class="set-card">
                 <div class="set-row">
                   <div class="set-row-meta">
                     <div class="set-row-title">Media SMTC & Playdeck</div>
                     <div class="set-row-sub">Hiển thị bìa nhạc, sóng âm, tua bài trực tiếp từ Spotify / Trình duyệt</div>
                   </div>
-                  <span class="set-dot-green" />
+                  <span class={popupPrefs().media ? "set-dot-green" : "set-dot-gray"} />
                 </div>
                 <div class="set-row">
                   <div class="set-row-meta">
                     <div class="set-row-title">Tai nghe Bluetooth & % Pin</div>
                     <div class="set-row-sub">Tự động hiện vòng pin xanh và thẻ kết nối khi bật tai nghe Bluetooth</div>
                   </div>
-                  <span class="set-dot-green" />
+                  <span class={popupPrefs().bluetooth ? "set-dot-green" : "set-dot-gray"} />
                 </div>
                 <div class="set-row">
                   <div class="set-row-meta">
                     <div class="set-row-title">Cuộc họp trực tuyến & Quyền riêng tư</div>
                     <div class="set-row-sub">Zoom, Google Meet, Discord, Teams, Zalo · Chấm màu Mic / Camera / Vị trí</div>
                   </div>
-                  <span class="set-dot-green" />
+                  <span
+                    class={
+                      popupPrefs().meeting || popupPrefs().privacy ? "set-dot-green" : "set-dot-gray"
+                    }
+                  />
                 </div>
                 <div class="set-row">
                   <div class="set-row-meta">
@@ -992,58 +1183,92 @@ export function SettingsApp() {
               </div>
             </Match>
 
-            {/* ==================== 3. HUDS & SHORTCUTS ==================== */}
-            <Match when={activeTab() === "huds"}>
+            {/* ==================== 3. ISLAND POPUPS ==================== */}
+            <Match when={activeTab() === "popups"}>
               <div class="set-card">
                 <div class="set-hero-top">
                   <div class="set-hero-left">
-                    <div class="set-hero-icon" style={{ background: "#ff9f0a" }}>
-                      ⌨
+                    <div class="set-hero-icon" style={{ background: "#ff453a" }}>
+                      ✦
                     </div>
                     <div class="set-row-meta">
                       <div class="set-row-title" style={{ "font-size": "14.5px" }}>
-                        System HUDs & Phím điều hướng
+                        {tr("Quản lý Pop-up trên Dynamic Island", "Island Popup Controls")}
                       </div>
                       <div class="set-row-sub">
-                        Thay thế hoàn toàn OSD mặc định của Windows bằng HUD co-nở mượt trên Dynamic Island.
+                        {tr(
+                          "Bật hoặc tắt riêng từng pop-up, HUD và hoạt động trực tiếp trên đảo. Bộ đếm giờ (Timer) luôn bật vì bắt buộc cho tính năng bấm giờ.",
+                          "Toggle any Dynamic Island popup, HUD, or live activity individually. Timer stays always on as it is required for the countdown feature."
+                        )}
                       </div>
                     </div>
                   </div>
-                  <span class="set-msg-ok">Đang bật</span>
+                  <span class="set-msg-ok" style={{ "white-space": "nowrap", "flex-shrink": 0 }}>
+                    {tr(
+                      `Đang bật ${popupCount().enabled}/${popupCount().total}`,
+                      `${popupCount().enabled}/${popupCount().total} Enabled`
+                    )}
+                  </span>
+                </div>
+                <div class="set-row" style={{ "justify-content": "flex-end", gap: "8px" }}>
+                  <button
+                    class="set-pill-btn is-blue"
+                    disabled={popupCount().enabled === popupCount().total}
+                    onClick={() => setAllPopupPrefs(true)}
+                  >
+                    {tr("Bật tất cả", "Enable All")}
+                  </button>
+                  <button
+                    class="set-pill-btn"
+                    disabled={popupCount().enabled === 0}
+                    onClick={() => setAllPopupPrefs(false)}
+                  >
+                    {tr("Tắt tất cả", "Disable All")}
+                  </button>
                 </div>
               </div>
 
-              <div class="set-group-title">Các HUD đang hoạt động</div>
-              <div class="set-card">
-                <div class="set-row">
-                  <div class="set-row-meta">
-                    <div class="set-row-title">Win + Phím mũi tên (Chia vị trí cửa sổ)</div>
-                    <div class="set-row-sub">Tự động chuyển sang 4 icon vị trí cửa sổ thực tế (trái, phải, góc tư, phóng to, thu nhỏ)</div>
-                  </div>
-                  <span class="set-dot-green" />
-                </div>
-                <div class="set-row">
-                  <div class="set-row-meta">
-                    <div class="set-row-title">Chuyển ngôn ngữ bàn phím (Win + Space / Alt + Shift)</div>
-                    <div class="set-row-sub">Chặn bấm nhầm phím Win đơn lẻ mở Start Menu</div>
-                  </div>
-                  <span class="set-dot-green" />
-                </div>
-                <div class="set-row">
-                  <div class="set-row-meta">
-                    <div class="set-row-title">CapsLock · Clipboard Copy (Ctrl+C)</div>
-                    <div class="set-row-sub">Xem nhanh văn bản vừa sao chép hoặc loại Hình ảnh / Tệp tin</div>
-                  </div>
-                  <span class="set-dot-green" />
-                </div>
-                <div class="set-row">
-                  <div class="set-row-meta">
-                    <div class="set-row-title">Pin sạc, Pin yếu, Chế độ máy bay & Wi-Fi</div>
-                    <div class="set-row-sub">Tự động báo khi cắm sạc, pin ≤ 20% / 10%, hoặc mất kết nối mạng</div>
-                  </div>
-                  <span class="set-dot-green" />
-                </div>
-              </div>
+              <For each={POPUP_GROUPS}>
+                {(group, groupIdx) => (
+                  <>
+                    <div class="set-group-title">{tr(group.viTitle, group.enTitle)}</div>
+                    <div class="set-card">
+                      <For each={group.items}>
+                        {(item) => (
+                          <div class="set-row">
+                            <div class="set-row-meta">
+                              <div class="set-row-title">{tr(item.viTitle, item.enTitle)}</div>
+                              <div class="set-row-sub">{tr(item.viSub, item.enSub)}</div>
+                            </div>
+                            <AppleToggle
+                              checked={popupPrefs()[item.key]}
+                              onToggle={() => setPopupPref(item.key, !popupPrefs()[item.key])}
+                            />
+                          </div>
+                        )}
+                      </For>
+                      <Show when={groupIdx() === POPUP_GROUPS.length - 1}>
+                        <div class="set-row">
+                          <div class="set-row-meta">
+                            <div class="set-row-title">
+                              {tr("Bộ đếm giờ (Timer)", "Timer Countdown")}
+                            </div>
+                            <div class="set-row-sub">
+                              {tr(
+                                "Bắt buộc cho tính năng bấm giờ — không thể tắt",
+                                "Required for the timer feature — cannot be disabled"
+                              )}
+                            </div>
+                          </div>
+                          <span class="set-badge-locked">
+                            {tr("Luôn bật", "Always On")}
+                          </span>
+                        </div>
+                      </Show>
+                    </div>
+                  </>
+                )}
+              </For>
             </Match>
 
             {/* ==================== 4. AUDIO & DISPLAY ==================== */}
@@ -1452,12 +1677,12 @@ export function SettingsApp() {
                     <div class="set-row-title">iSla Desktop</div>
                     <div class="set-row-sub">
                       {tr(
-                        "Phiên bản 0.1.0 · Rust + Tauri v2 + SolidJS · Clean-Room MIT",
-                        "Version 0.1.0 · Rust + Tauri v2 + SolidJS · Clean-Room MIT"
+                        "Phiên bản 0.2.0 · Rust + Tauri v2 + SolidJS · Clean-Room MIT",
+                        "Version 0.2.0 · Rust + Tauri v2 + SolidJS · Clean-Room MIT"
                       )}
                     </div>
                   </div>
-                  <span style={{ opacity: 0.65, "font-size": "12px" }}>v0.1.0</span>
+                  <span style={{ opacity: 0.65, "font-size": "12px" }}>v0.2.0</span>
                 </div>
                 <div class="set-row">
                   <div class="set-row-meta">

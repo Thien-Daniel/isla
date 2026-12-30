@@ -83,7 +83,7 @@ export type SystemHudEventPayload =
   | { kind: "caps_lock"; on: boolean }
   | { kind: "language"; code: string; name: string }
   | { kind: "arrow_key"; direction: ArrowDirection; win_snap?: boolean; snap_zone?: WindowSnapZone | null }
-  | { kind: "session_welcome"; reason: "startup" | "unlock" | "lock" }
+  | { kind: "session_welcome"; reason: "startup" | "unlock" | "lock" | "preview" }
   | { kind: "overlay_mode"; mode: "none" | "full_screen" | "gaming"; silent?: boolean };
 
 export type NotchVisualState =

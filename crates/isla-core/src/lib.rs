@@ -203,3 +203,146 @@ impl NotchEngine {
         });
     }
 }
+
+fn default_true() -> bool {
+    true
+}
+
+/// Per-feature visibility and watcher preferences for Dynamic Island popups, HUDs,
+/// and live activities. Timer is intentionally excluded because it is required for
+/// the countdown feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PopupPrefs {
+    #[serde(default = "default_true")]
+    pub clipboard: bool,
+    #[serde(default = "default_true")]
+    pub caps_lock: bool,
+    #[serde(default = "default_true")]
+    pub language: bool,
+    #[serde(default = "default_true")]
+    pub arrow_keys: bool,
+    #[serde(default = "default_true")]
+    pub window_snap: bool,
+    #[serde(default = "default_true")]
+    pub volume: bool,
+    #[serde(default = "default_true")]
+    pub mute: bool,
+    #[serde(default = "default_true")]
+    pub brightness: bool,
+    #[serde(default = "default_true")]
+    pub battery_charging: bool,
+    #[serde(default = "default_true")]
+    pub low_battery: bool,
+    #[serde(default = "default_true")]
+    pub wifi: bool,
+    #[serde(default = "default_true")]
+    pub airplane_mode: bool,
+    #[serde(default = "default_true")]
+    pub privacy: bool,
+    #[serde(default = "default_true")]
+    pub bluetooth: bool,
+    #[serde(default = "default_true")]
+    pub meeting: bool,
+    #[serde(default = "default_true")]
+    pub media: bool,
+    #[serde(default = "default_true")]
+    pub fullscreen_mode: bool,
+    #[serde(default = "default_true")]
+    pub welcome: bool,
+}
+
+impl Default for PopupPrefs {
+    fn default() -> Self {
+        Self {
+            clipboard: true,
+            caps_lock: true,
+            language: true,
+            arrow_keys: true,
+            window_snap: true,
+            volume: true,
+            mute: true,
+            brightness: true,
+            battery_charging: true,
+            low_battery: true,
+            wifi: true,
+            airplane_mode: true,
+            privacy: true,
+            bluetooth: true,
+            meeting: true,
+            media: true,
+            fullscreen_mode: true,
+            welcome: true,
+        }
+    }
+}
+
+impl PopupPrefs {
+    pub fn any_keyboard_hud_enabled(&self) -> bool {
+        self.caps_lock || self.language || self.arrow_keys || self.window_snap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_prefs_default_all_true() {
+        let prefs = PopupPrefs::default();
+        assert!(prefs.clipboard);
+        assert!(prefs.caps_lock);
+        assert!(prefs.language);
+        assert!(prefs.arrow_keys);
+        assert!(prefs.window_snap);
+        assert!(prefs.volume);
+        assert!(prefs.mute);
+        assert!(prefs.brightness);
+        assert!(prefs.battery_charging);
+        assert!(prefs.low_battery);
+        assert!(prefs.wifi);
+        assert!(prefs.airplane_mode);
+        assert!(prefs.privacy);
+        assert!(prefs.bluetooth);
+        assert!(prefs.meeting);
+        assert!(prefs.media);
+        assert!(prefs.fullscreen_mode);
+        assert!(prefs.welcome);
+        assert!(prefs.any_keyboard_hud_enabled());
+    }
+
+    #[test]
+    fn popup_prefs_empty_json_defaults_all_true() {
+        let parsed: PopupPrefs = serde_json::from_str("{}").expect("empty JSON should deserialize");
+        assert_eq!(parsed, PopupPrefs::default());
+    }
+
+    #[test]
+    fn popup_prefs_partial_json_overrides_only_specified_fields() {
+        let parsed: PopupPrefs =
+            serde_json::from_str(r#"{"clipboard": false, "privacy": false}"#)
+                .expect("partial JSON should deserialize");
+        let mut expected = PopupPrefs::default();
+        expected.clipboard = false;
+        expected.privacy = false;
+        assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn popup_prefs_round_trip() {
+        let mut prefs = PopupPrefs::default();
+        prefs.clipboard = false;
+        prefs.caps_lock = false;
+        prefs.language = false;
+        prefs.arrow_keys = false;
+        prefs.window_snap = false;
+        prefs.volume = false;
+        prefs.bluetooth = false;
+        prefs.welcome = false;
+        assert!(!prefs.any_keyboard_hud_enabled());
+
+        let json = serde_json::to_string(&prefs).expect("serialize PopupPrefs");
+        let decoded: PopupPrefs = serde_json::from_str(&json).expect("deserialize PopupPrefs");
+        assert_eq!(decoded, prefs);
+    }
+}
+

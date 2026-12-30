@@ -54,6 +54,7 @@ import {
 } from "./AppIcons";
 import { AppleWelcomeIslaEffect } from "./AppleWelcomeIslaEffect";
 import { tr } from "../i18n";
+import { usePopupPrefs } from "../popupPrefs";
 import {
   ArrowDirection,
   BatteryStatusSnapshot,
@@ -335,10 +336,13 @@ export function NotchShell() {
   const [copyIsItalic, setCopyIsItalic] = createSignal(false);
   const [isScrubbing, setIsScrubbing] = createSignal(false);
 
+  const popupPrefs = usePopupPrefs();
   const [expandedTarget, setExpandedTarget] = createSignal<ExpandedOverlay>("none");
   // Priority boot gate: keep all compact features (mic dot, media, BT, call) & HUD popups
   // hidden until the ~5.5s handwritten "Welcome to iSla" calligraphy finishes completely.
-  const [welcomeBootLocked, setWelcomeBootLocked] = createSignal<boolean>(IS_TAURI);
+  const [welcomeBootLocked, setWelcomeBootLocked] = createSignal<boolean>(
+    IS_TAURI && popupPrefs().welcome
+  );
   const [overlayHiding, setOverlayHiding] = createSignal(false);
   const [overlayEntering, setOverlayEntering] = createSignal(false);
   // "Co lại rồi dãn ra" (Squish-then-Bloom) flags
@@ -397,20 +401,26 @@ export function NotchShell() {
   let prevBattery: BatteryStatusSnapshot | null = null;
   let lowBatteryAlertThreshold = 100;
 
+  const effectiveMedia = createMemo(() => (popupPrefs().media ? media() : null));
+  const effectiveMeeting = createMemo(() => (popupPrefs().meeting ? meeting() : null));
+  const effectivePrivacy = createMemo<PrivacyDotsSnapshot>(() =>
+    popupPrefs().privacy ? privacy() : { camera: false, microphone: false, location: false }
+  );
+
   const rightBubbleKind = createMemo<"timer" | "bluetooth" | null>(() => {
-    const hasPrimary = Boolean(media() || meeting());
+    const hasPrimary = Boolean(effectiveMedia() || effectiveMeeting());
     if (!hasPrimary) return null;
     if (timerActive()) return "timer";
     return null;
   });
 
   const hasAnyPrivacy = createMemo(() => {
-    const p = privacy();
+    const p = effectivePrivacy();
     return p.camera || p.microphone || p.location;
   });
 
   const privacyLabel = createMemo(() => {
-    const p = privacy();
+    const p = effectivePrivacy();
     if (p.camera && p.microphone) return "Camera & Microphone";
     if (p.camera) return "Camera";
     if (p.microphone) return "Microphone";
@@ -420,8 +430,8 @@ export function NotchShell() {
 
   const underlyingCompactState = createMemo<NotchVisualState>(() => {
     if (welcomeBootLocked()) return "normal";
-    const m = media();
-    const mt = meeting();
+    const m = effectiveMedia();
+    const mt = effectiveMeeting();
     const hasRight = Boolean(rightBubbleKind());
     if (m && mt && hasRight) return "during_playback_with_call";
     if (m && mt) return "playing_with_call";
@@ -438,14 +448,17 @@ export function NotchShell() {
     if (squishing()) return "squish";
     if (collapsingStage1()) return "normal";
     const expanded = expandedTarget();
+    const prefs = popupPrefs();
     if (expanded === "playdeck") return "playdeck";
-    if (expanded === "call_card" && meeting()) return "call_card";
-    if (expanded === "call_left" && meeting()) return "call_left";
+    if (expanded === "call_card" && effectiveMeeting()) return "call_card";
+    if (expanded === "call_left" && effectiveMeeting()) return "call_left";
     if (expanded === "timer_setup") return "timer_setup";
     if (expanded === "timer_running" && timerActive()) return "timer_running";
     if (expanded === "timer_running_right" && timerActive()) return "timer_running_right";
-    if (expanded === "connected" && bluetooth()?.connected) return "connected";
-    if (expanded === "connected_right" && bluetooth()?.connected) return "connected_right";
+    if (expanded === "connected" && prefs.bluetooth && bluetooth()?.connected) return "connected";
+    if (expanded === "connected_right" && prefs.bluetooth && bluetooth()?.connected) {
+      return "connected_right";
+    }
     if (expanded === "privacy_alert" && hasAnyPrivacy()) return "privacy_alert";
     if (expanded === "hud_volume") return "hud_volume";
     if (expanded === "hud_brightness") return "hud_brightness";
@@ -488,7 +501,10 @@ export function NotchShell() {
   }
 
   function canRenderContentState(s: NotchVisualState): boolean {
-    if ((s === "call" || s === "call_with_bt" || s === "call_card" || s === "call_left") && !meeting()) {
+    if (
+      (s === "call" || s === "call_with_bt" || s === "call_card" || s === "call_left") &&
+      !effectiveMeeting()
+    ) {
       return false;
     }
     if (
@@ -496,11 +512,14 @@ export function NotchShell() {
         s === "playing_with_call" ||
         s === "during_playback" ||
         s === "during_playback_with_call") &&
-      !media()
+      !effectiveMedia()
     ) {
       return false;
     }
-    if ((s === "connect" || s === "connected" || s === "connected_right") && !bluetooth()) {
+    if (
+      (s === "connect" || s === "connected" || s === "connected_right") &&
+      (!popupPrefs().bluetooth || !bluetooth())
+    ) {
       return false;
     }
     if (
@@ -785,7 +804,7 @@ export function NotchShell() {
   }
 
   function openCallBanner() {
-    openExpanded(media() ? "call_left" : "call_card");
+    openExpanded(effectiveMedia() ? "call_left" : "call_card");
   }
 
   function clearTimerFinishState(stopSound = false) {
@@ -832,6 +851,35 @@ export function NotchShell() {
   createEffect(() => {
     const k = rightBubbleKind();
     if (k) setLastRightBubbleKind(k);
+  });
+
+  // Immediately dismiss any active popup or boot lock when the user disables its toggle
+  createEffect(() => {
+    const prefs = popupPrefs();
+    if (!prefs.welcome && untrack(welcomeBootLocked)) {
+      setWelcomeBootLocked(false);
+    }
+    const cur = untrack(expandedTarget);
+    const disabledNow =
+      (cur === "hud_copy" && !prefs.clipboard) ||
+      (cur === "hud_capslock" && !prefs.caps_lock) ||
+      (cur === "hud_language" && !prefs.language) ||
+      (cur === "hud_arrows" && (untrack(arrowWinSnap) ? !prefs.window_snap : !prefs.arrow_keys)) ||
+      (cur === "hud_volume" && !prefs.volume) ||
+      (cur === "hud_silent" && !prefs.mute) ||
+      (cur === "hud_brightness" && !prefs.brightness) ||
+      (cur === "hud_charging" && !prefs.battery_charging) ||
+      (cur === "hud_low_battery" && !prefs.low_battery) ||
+      (cur === "hud_wifi" && !prefs.wifi) ||
+      (cur === "hud_airplane" && !prefs.airplane_mode) ||
+      (cur === "privacy_alert" && !prefs.privacy) ||
+      ((cur === "connected" || cur === "connected_right") && !prefs.bluetooth) ||
+      ((cur === "call_card" || cur === "call_left") && !prefs.meeting) ||
+      ((cur === "hud_fullscreen" || cur === "hud_gaming") && !prefs.fullscreen_mode) ||
+      (cur === "hud_welcome" && !prefs.welcome);
+    if (disabledNow) {
+      collapseExpanded();
+    }
   });
 
   // Watch compact live-activity drops (e.g., Call / Timer / Bluetooth turns off while Music remains):
@@ -1014,11 +1062,12 @@ export function NotchShell() {
 
     // Suppress all OS status popups & compact features while the startup Welcome calligraphy
     // animation plays (~5.6s) so nothing (mic dot, Wi-Fi, Airplane, BT, etc.) cuts it off.
-    const startupGraceUntil = performance.now() + 6200;
+    const startupGraceUntil = performance.now() + (popupPrefs().welcome ? 6200 : 800);
     let hasHydratedOsSnapshot = false;
     let btConnectShieldUntil = 0;
 
     const applySnapshot = (snap: LiveOsSnapshot) => {
+      const prefs = popupPrefs();
       const inStartupWarmup =
         welcomeBootLocked() ||
         !hasHydratedOsSnapshot ||
@@ -1038,8 +1087,8 @@ export function NotchShell() {
         setCallElapsedSecs(0);
       }
 
-      if (!inStartupWarmup && nowMeetingKey && nowMeetingKey !== lastMeetingKey) {
-        const mode: ExpandedOverlay = snap.media ? "call_left" : "call_card";
+      if (prefs.meeting && !inStartupWarmup && nowMeetingKey && nowMeetingKey !== lastMeetingKey) {
+        const mode: ExpandedOverlay = prefs.media && snap.media ? "call_left" : "call_card";
         openExpanded(mode);
         window.clearTimeout(callToastTimer);
         callToastTimer = window.setTimeout(() => {
@@ -1065,6 +1114,7 @@ export function NotchShell() {
       setPrivacy(nextPriv);
 
       if (
+        prefs.privacy &&
         !inStartupWarmup &&
         !inBtShield &&
         newlyActivatedSensor &&
@@ -1090,14 +1140,16 @@ export function NotchShell() {
 
       if (!inStartupWarmup && nowKey && nowKey !== lastBtDeviceKey) {
         btConnectShieldUntil = performance.now() + 2600;
-        openExpanded("connected");
-        window.clearTimeout(btToastTimer);
-        btToastTimer = window.setTimeout(() => {
-          const cur = expandedTarget();
-          if (cur === "connected" || cur === "connected_right") {
-            collapseExpanded();
-          }
-        }, 3600);
+        if (prefs.bluetooth) {
+          openExpanded("connected");
+          window.clearTimeout(btToastTimer);
+          btToastTimer = window.setTimeout(() => {
+            const cur = expandedTarget();
+            if (cur === "connected" || cur === "connected_right") {
+              collapseExpanded();
+            }
+          }, 3600);
+        }
       } else if (
         !nowKey &&
         (expandedTarget() === "connected" || expandedTarget() === "connected_right")
@@ -1113,8 +1165,10 @@ export function NotchShell() {
         setNetwork(nextNet);
         if (!inStartupWarmup && !inBtShield && prevNetwork) {
           if (nextNet.airplane_mode !== prevNetwork.airplane_mode) {
-            triggerSquishBloom("hud_airplane", nextNet.airplane_mode ? 5500 : 3200);
-          } else if (!nextNet.airplane_mode) {
+            if (prefs.airplane_mode) {
+              triggerSquishBloom("hud_airplane", nextNet.airplane_mode ? 5500 : 3200);
+            }
+          } else if (!nextNet.airplane_mode && prefs.wifi) {
             if (!nextNet.connected && prevNetwork.connected) {
               triggerSquishBloom("hud_wifi", 5500);
             } else if (nextNet.connected && !prevNetwork.connected) {
@@ -1132,16 +1186,22 @@ export function NotchShell() {
         if (!inStartupWarmup && !inBtShield && prevBattery) {
           if (nextBat.is_charging && !prevBattery.is_charging) {
             lowBatteryAlertThreshold = 100;
-            triggerSquishBloom("hud_charging", 3600);
+            if (prefs.battery_charging) {
+              triggerSquishBloom("hud_charging", 3600);
+            }
           } else if (!nextBat.is_charging) {
             if (nextBat.percent > 22) {
               lowBatteryAlertThreshold = 100;
             } else if (nextBat.percent <= 10 && lowBatteryAlertThreshold > 10) {
               lowBatteryAlertThreshold = 10;
-              triggerSquishBloom("hud_low_battery", 4800);
+              if (prefs.low_battery) {
+                triggerSquishBloom("hud_low_battery", 4800);
+              }
             } else if (nextBat.percent <= 20 && lowBatteryAlertThreshold > 20) {
               lowBatteryAlertThreshold = 20;
-              triggerSquishBloom("hud_low_battery", 4600);
+              if (prefs.low_battery) {
+                triggerSquishBloom("hud_low_battery", 4600);
+              }
             }
           }
         } else if (!nextBat.is_charging && nextBat.percent <= 20) {
@@ -1153,6 +1213,8 @@ export function NotchShell() {
     };
 
     const applyHudEvent = (ev: SystemHudEventPayload) => {
+      const prefs = popupPrefs();
+
       if (ev.kind === "overlay_mode") {
         window.clearTimeout(overlayHideTimer);
         window.clearTimeout(overlayResetTimer);
@@ -1179,7 +1241,7 @@ export function NotchShell() {
           }
           return;
         }
-        if (ev.silent) {
+        if (ev.silent || !prefs.fullscreen_mode) {
           setOverlayEntering(false);
           setOverlayHiding(true);
           overlayResetTimer = window.setTimeout(() => {
@@ -1238,28 +1300,40 @@ export function NotchShell() {
       if (ev.kind === "mute") {
         setIsMuted(ev.muted);
         setVolumePct(ev.level);
-        triggerSquishBloom("hud_silent", 2400);
+        if (prefs.mute) {
+          triggerSquishBloom("hud_silent", 2400);
+        }
       } else if (ev.kind === "volume") {
         setIsMuted(ev.muted);
         setVolumePct(ev.level);
-        triggerSquishBloom("hud_volume", 1900);
+        if (prefs.volume) {
+          triggerSquishBloom("hud_volume", 1900);
+        }
       } else if (ev.kind === "brightness") {
         setBrightnessPct(ev.level);
-        triggerSquishBloom("hud_brightness", 1900);
+        if (prefs.brightness) {
+          triggerSquishBloom("hud_brightness", 1900);
+        }
       } else if (ev.kind === "clipboard_copied") {
+        if (!prefs.clipboard) return;
         setCopyPreview(ev.preview || "Tệp tin");
         setCopyIsItalic(Boolean(ev.is_italic_kind));
         triggerSquishBloom("hud_copy", 2100);
       } else if (ev.kind === "caps_lock") {
         setCapsLockOn(ev.on);
-        triggerSquishBloom("hud_capslock", 2100);
+        if (prefs.caps_lock) {
+          triggerSquishBloom("hud_capslock", 2100);
+        }
       } else if (ev.kind === "language") {
         setLangCode(ev.code);
         setLangName(ev.name);
-        triggerSquishBloom("hud_language", 2100);
+        if (prefs.language) {
+          triggerSquishBloom("hud_language", 2100);
+        }
       } else if (ev.kind === "arrow_key") {
-        setActiveArrow(ev.direction);
         const isSnap = Boolean(ev.win_snap);
+        if (isSnap ? !prefs.window_snap : !prefs.arrow_keys) return;
+        setActiveArrow(ev.direction);
         setArrowWinSnap(isSnap);
         if (isSnap) {
           const fallback: WindowSnapZone =
@@ -1274,16 +1348,27 @@ export function NotchShell() {
         }
         triggerSquishBloom("hud_arrows", isSnap ? 1700 : 1450);
       } else if (ev.kind === "session_welcome") {
-        setWelcomeReason(ev.reason);
-        triggerSquishBloom("hud_welcome", ev.reason === "lock" ? 4700 : 5650);
+        if (ev.reason !== "preview" && !prefs.welcome) return;
+        const resolvedReason = ev.reason === "preview" ? "unlock" : ev.reason;
+        setWelcomeReason(resolvedReason);
+        triggerSquishBloom("hud_welcome", resolvedReason === "lock" ? 4700 : 5650);
       }
     };
 
     // Greeting bloom "Welcome to iSla" right when iSla launches (~5.5s priority animation)
-    const startupWelcomeTimer = window.setTimeout(() => {
-      setWelcomeReason("startup");
-      triggerSquishBloom("hud_welcome", 5500);
-    }, 180);
+    let startupWelcomeTimer: number | undefined;
+    if (popupPrefs().welcome) {
+      startupWelcomeTimer = window.setTimeout(() => {
+        if (!popupPrefs().welcome) {
+          setWelcomeBootLocked(false);
+          return;
+        }
+        setWelcomeReason("startup");
+        triggerSquishBloom("hud_welcome", 5500);
+      }, 180);
+    } else if (welcomeBootLocked()) {
+      setWelcomeBootLocked(false);
+    }
 
     // Failsafe unlock after ~6.2s in case Welcome was dismissed or skipped
     const welcomeUnlockFailsafeTimer = window.setTimeout(() => {
@@ -1646,7 +1731,7 @@ export function NotchShell() {
     const state = visualState();
     if (state === "call_left") {
       collapseExpanded();
-    } else if (meeting()) {
+    } else if (effectiveMeeting()) {
       openCallBanner();
     }
   }
@@ -1668,7 +1753,7 @@ export function NotchShell() {
       collapseExpanded();
     } else if (rightBubbleKind() === "timer") {
       openTimerRunningBanner();
-    } else if (bluetooth()?.connected) {
+    } else if (popupPrefs().bluetooth && bluetooth()?.connected) {
       openBluetoothBanner();
     }
   }
@@ -1946,11 +2031,11 @@ export function NotchShell() {
             role="button"
             tabIndex={0}
             class="isla-left-bubble-content"
-            aria-label={meeting()?.title ?? "Active Call"}
+            aria-label={effectiveMeeting()?.title ?? "Active Call"}
             onClick={handleLeftBubbleClick}
           >
             <Show
-              when={renderedState() === "call_left" && meeting()}
+              when={renderedState() === "call_left" && effectiveMeeting()}
               fallback={<CallPhoneIcon size={17} color="#30D158" />}
             >
               {(mt) => renderCallCard(mt)}
@@ -1967,7 +2052,7 @@ export function NotchShell() {
             {/* Compact Privacy-Only Pill */}
             <Show when={renderedState() === "privacy"}>
               <div class="isla-privacy-only-row">
-                <PrivacyDots privacy={privacy()} />
+                <PrivacyDots privacy={effectivePrivacy()} />
               </div>
             </Show>
 
@@ -1976,15 +2061,17 @@ export function NotchShell() {
               <div class="isla-privacy-alert">
                 <div class="isla-privacy-alert-left">
                   <div class="isla-privacy-alert-icons">
-                    <Show when={privacy().camera}>
+                    <Show when={effectivePrivacy().camera}>
                       <CameraSensorIcon />
                     </Show>
-                    <Show when={privacy().microphone}>
+                    <Show when={effectivePrivacy().microphone}>
                       <MicSensorIcon />
                     </Show>
                     <Show
                       when={
-                        privacy().location && !privacy().camera && !privacy().microphone
+                        effectivePrivacy().location &&
+                        !effectivePrivacy().camera &&
+                        !effectivePrivacy().microphone
                       }
                     >
                       <LocationSensorIcon />
@@ -1995,7 +2082,7 @@ export function NotchShell() {
                     <span class="isla-privacy-alert-sub">In Use</span>
                   </div>
                 </div>
-                <PrivacyDots privacy={privacy()} large />
+                <PrivacyDots privacy={effectivePrivacy()} large />
               </div>
             </Show>
 
@@ -2335,7 +2422,7 @@ export function NotchShell() {
               <div class="isla-compact-row">
                 <TimerDialIcon size={20} />
                 <div class="isla-compact-right">
-                  <PrivacyDots privacy={privacy()} />
+                  <PrivacyDots privacy={effectivePrivacy()} />
                   <span class="isla-timer-compact-time">
                     {formatElapsed(timerRemainingSecs())}
                   </span>
@@ -2415,7 +2502,9 @@ export function NotchShell() {
             </Show>
 
             {/* Compact Meeting on Main Island (when NO media is playing) */}
-            <Show when={(renderedState() === "call" || renderedState() === "call_with_bt") && meeting()}>
+            <Show
+              when={(renderedState() === "call" || renderedState() === "call_with_bt") && effectiveMeeting()}
+            >
               {(_) => (
                 <div class="isla-compact-row">
                   <div class="isla-call-compact-left">
@@ -2423,9 +2512,9 @@ export function NotchShell() {
                     <span class="isla-call-timer">{formatElapsed(callElapsedSecs())}</span>
                   </div>
                   <div class="isla-compact-right">
-                    <PrivacyDots privacy={privacy()} />
+                    <PrivacyDots privacy={effectivePrivacy()} />
                     <Show when={renderedState() === "call"}>
-                      <AudioWaveform playing={!meeting()?.mic_muted} compact tone="call" />
+                      <AudioWaveform playing={!effectiveMeeting()?.mic_muted} compact tone="call" />
                     </Show>
                   </div>
                 </div>
@@ -2433,38 +2522,15 @@ export function NotchShell() {
             </Show>
 
             {/* Center-Origin 1:1 Call Card (when NO media is playing) */}
-            <Show when={renderedState() === "call_card" && meeting()}>
+            <Show when={renderedState() === "call_card" && effectiveMeeting()}>
               {(mt) => renderCallCard(mt)}
             </Show>
 
             {/* Compact Media: Playing & Playing-with-Left-Call-Bubble */}
             <Show
-              when={(renderedState() === "playing" || renderedState() === "playing_with_call") && media()}
-            >
-              {(m) => (
-                <div class="isla-compact-row">
-                  <div class="isla-art-flip-stage is-compact">
-                    <img
-                      class={`isla-compact-art ${artFlipClass()}`}
-                      src={m().artwork_data_url || DEFAULT_ARTWORK}
-                      onError={handleArtworkError}
-                      alt=""
-                    />
-                  </div>
-                  <div class="isla-compact-right">
-                    <PrivacyDots privacy={privacy()} />
-                    <AudioWaveform playing={m().is_playing} compact />
-                  </div>
-                </div>
-              )}
-            </Show>
-
-            {/* Compact Dual/Triple Mode Center Pill: During Playback (+ optional Left Call Bubble) */}
-            <Show
               when={
-                (renderedState() === "during_playback" ||
-                  renderedState() === "during_playback_with_call") &&
-                media()
+                (renderedState() === "playing" || renderedState() === "playing_with_call") &&
+                effectiveMedia()
               }
             >
               {(m) => (
@@ -2478,19 +2544,45 @@ export function NotchShell() {
                     />
                   </div>
                   <div class="isla-compact-right">
-                    <PrivacyDots privacy={privacy()} />
+                    <PrivacyDots privacy={effectivePrivacy()} />
+                    <AudioWaveform playing={m().is_playing} compact />
+                  </div>
+                </div>
+              )}
+            </Show>
+
+            {/* Compact Dual/Triple Mode Center Pill: During Playback (+ optional Left Call Bubble) */}
+            <Show
+              when={
+                (renderedState() === "during_playback" ||
+                  renderedState() === "during_playback_with_call") &&
+                effectiveMedia()
+              }
+            >
+              {(m) => (
+                <div class="isla-compact-row">
+                  <div class="isla-art-flip-stage is-compact">
+                    <img
+                      class={`isla-compact-art ${artFlipClass()}`}
+                      src={m().artwork_data_url || DEFAULT_ARTWORK}
+                      onError={handleArtworkError}
+                      alt=""
+                    />
+                  </div>
+                  <div class="isla-compact-right">
+                    <PrivacyDots privacy={effectivePrivacy()} />
                   </div>
                 </div>
               )}
             </Show>
 
             {/* Compact Bluetooth: Connect */}
-            <Show when={renderedState() === "connect" && bluetooth()}>
+            <Show when={renderedState() === "connect" && popupPrefs().bluetooth && bluetooth()}>
               {(bt) => (
                 <div class="isla-compact-row is-connect">
                   <EarbudsIcon size={21} />
                   <div class="isla-compact-right">
-                    <PrivacyDots privacy={privacy()} />
+                    <PrivacyDots privacy={effectivePrivacy()} />
                     <BatteryRing percent={bt().battery_percent ?? 100} size="mini" />
                   </div>
                 </div>
@@ -2516,7 +2608,7 @@ export function NotchShell() {
                     </div>
                   </div>
                   <div class="isla-compact-right">
-                    <PrivacyDots privacy={privacy()} />
+                    <PrivacyDots privacy={effectivePrivacy()} />
                     <div
                       class="isla-playdeck-icon-ring"
                       title="Right-click Notch for Apps · Click to collapse"
@@ -2588,7 +2680,7 @@ export function NotchShell() {
                     aria-label="Audio Output"
                     title={bluetooth()?.device_name ?? "Open Apps"}
                     onClick={() => {
-                      if (bluetooth()?.connected) {
+                      if (popupPrefs().bluetooth && bluetooth()?.connected) {
                         openBluetoothBanner();
                       } else {
                         triggerSquishBloom("launcher");
@@ -2602,7 +2694,7 @@ export function NotchShell() {
             </Show>
 
             {/* Center-Origin Bluetooth Connected */}
-            <Show when={renderedState() === "connected" && bluetooth()}>
+            <Show when={renderedState() === "connected" && popupPrefs().bluetooth && bluetooth()}>
               {(bt) => (
                 <div class="isla-connected">
                   <div class="isla-connected-left">
@@ -2634,7 +2726,11 @@ export function NotchShell() {
               when={renderedState() === "timer_running_right" && timerActive()}
               fallback={
                 <Show
-                  when={renderedState() === "connected_right" && bluetooth()}
+                  when={
+                    renderedState() === "connected_right" &&
+                    popupPrefs().bluetooth &&
+                    bluetooth()
+                  }
                   fallback={
                     <Show
                       when={(rightBubbleKind() ?? lastRightBubbleKind()) === "timer"}
